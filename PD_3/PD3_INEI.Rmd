@@ -1,0 +1,728 @@
+---
+title: "PD3 - Métodos de Estimación"
+author: 
+  - "Profesor: Angelo Cozzubo"
+  - "Jefe de Práctica: Esteban Cabrera"
+date: "2025-10-14"
+output:
+  pdf_document: default
+  html_document: default
+editor_options: 
+  markdown: 
+    wrap: 72
+  chunk_output_type: inline
+---
+
+## Librerías
+
+```{r, message=FALSE, warning=FALSE, echo=TRUE}
+if (!requireNamespace("pacman", quietly = TRUE)) {
+  install.packages("pacman")
+}
+
+pacman::p_load(here, combinat, arrow, ggplot2, survey, sampling, dplyr, SDAResources)
+
+# Limpiar el ambiente
+rm(list=ls()) 
+```
+
+## Bases
+
+```{r, include=TRUE}
+# Cargamos el Censo de Población 2017 para Lima Metropolitana
+censo_2017 <- read_parquet("../datos/cpv2017_pob 1214 Lima.parquet")
+```
+
+## 1. Definiciones
+
+El muestreo estratificado es una técnica que se utiliza para garantizar
+que los diferentes subgrupos (estratos) de una población estén
+representados en una muestra. Este método es especialmente útil cuando
+ciertos estratos están subrepresentados en una muestra aleatoria simple.
+
+Supongamos que una población de $N$ unidades está particionada en $H$
+estratos, donde cada estrato $h$ posee $N_h$ unidades\
+($N_1 + N_2 + \dots + N_H = N$).
+
+En el muestreo aleatorio estratificado (MAE), seleccionamos en forma
+independiente **muestras aleatorias simples** de tamaño $n_h$ en cada
+estrato $h$ (específicamente mediante un MAS).
+
+Así, se cumple que:
+
+$$
+n = n_1 + n_2 + \dots + n_H
+$$
+
+representa el tamaño muestral total en la población.
+
+Se obtienen entonces los siguientes **parámetros poblacionales** y
+**estimadores puntuales** de interés, donde:
+
+-   $y_{hi}$ denota el valor de la variable de interés en la $i$-ésima
+    unidad del estrato $h$.
+-   $\phi_{hi}$ es la variable aleatoria dicotómica que vale 1 si la
+    $i$-ésima unidad del estrato $h$ es seleccionada en la muestra de
+    tamaño $n_h$, y 0 en caso contrario.
+
+------------------------------------------------------------------------
+
+### 1.1 Parámetros y estimadores
+
+| Denominación | Parámetro poblacional | Estimador puntual |
+|----|----|----|
+| **Media en el estrato** $h$ | $\mu_h = \dfrac{1}{N_h}\sum_{i=1}^{N_h} y_{hi}$ | $\bar Y_h = \dfrac{1}{n_h}\sum_{i=1}^{N_h} y_{hi}\,\phi_{hi}$ |
+| **Varianza en el estrato** $h$ | $\sigma_h^2 = \dfrac{1}{N_h-1}\sum_{i=1}^{N_h}(y_{hi}-\mu_h)^2$ | $S_h^2 = \dfrac{1}{n_h-1}\sum_{i=1}^{N_h}(y_{hi}-\bar Y_h)^2\phi_{hi}$ |
+| **Media global** | $\mu = \sum_{h=1}^H \dfrac{N_h}{N}\,\mu_h$ | $\bar Y = \sum_{h=1}^H \dfrac{N_h}{N}\,\bar Y_h$ |
+
+En el MAE, los **estimadores son aleatorios** y se construyen a partir
+de variables indicadoras que señalan si un elemento de la población es
+seleccionado en la muestra del estrato $h$.
+
+Así, la probabilidad de elegir la unidad $i$ en el estrato $h$ (por ser
+un MAS) es:
+
+$$
+P(\phi_{hi} = 1) = \frac{n_h}{N_h}.
+$$
+
+------------------------------------------------------------------------
+
+### 1.2 Representación alternativa de la muestra
+
+Otra manera equivalente de representar una muestra para el estrato $h$,
+prescindiendo de las variables $\phi_{hi}$, es mediante una colección de
+variables aleatorias:
+
+$$
+Y_{h1}, Y_{h2}, \dots, Y_{hn}
+$$
+
+que denotan los valores de la variable estadística $y$ seleccionados
+secuencialmente en el estrato $h$.
+
+Con esta notación, la **media muestral en un MAE** puede escribirse
+como:
+
+$$
+\bar Y = \sum_{h=1}^H \frac{N_h}{N}\,\bar Y_h
+= \sum_{h=1}^H \frac{N_h}{N}\left(\frac{1}{n_h}\sum_{i=1}^{n_h} Y_{hi}\right).
+$$
+
+También puede expresarse como:
+
+$$
+\bar Y = \frac{1}{N}\sum_{h=1}^H\sum_{i=1}^{n_h} w_{hi}Y_{hi},
+$$
+
+donde $w_{hi}$ es un **peso o factor de expansión**, dado por:
+
+$$
+w_{hi} = \frac{N_h}{n_h} = \frac{1}{P(\phi_{hi} = 1)}.
+$$
+
+------------------------------------------------------------------------
+
+### 1.3 Interpretación del peso de expansión
+
+El factor $w_{hi}$ representa el **número de unidades de la población
+del estrato** $h$ que son representadas por cada miembro de la muestra.
+
+**Ejemplo 1:**\
+Si la población tiene $2000$ sujetos estratificados por sexo:\
+- $1200$ hombres,\
+- $800$ mujeres.
+
+Si se toma un MAE con $200$ hombres y $200$ mujeres:\
+- Cada hombre tiene un peso de $w = 1200/200 = 6$.\
+- Cada mujer tiene un peso de $w = 800/200 = 4$.
+
+**Interpretación:**\
+- Cada hombre representa a sí mismo y a 5 más que no fueron
+seleccionados.\
+- Cada mujer representa a sí misma y a 3 más que no fueron
+seleccionadas.
+
+### 1.4 Efecto de diseño (Design Effect)
+
+El efecto de un diseño al estimar un parámetro $\theta$ mediante un
+estimador $\hat\theta$ se define como el parámetro **deff**, que resulta
+del cociente entre:
+
+-   la varianza de $\hat\theta$ bajo el diseño en estudio ($c$), y\
+-   la varianza de $\hat\theta$ bajo un MAS sin reemplazo (MASs), ambos
+    con el mismo tamaño de muestra.
+
+El diseño MASs en el denominador se toma como **referencia o
+benchmark**.
+
+Formalmente:
+
+$$
+deff(\hat\theta) = \frac{V_c(\hat\theta)}{V_{MASs}(\hat\theta)}.
+$$
+
+------------------------------------------------------------------------
+
+**Interpretación:**\
+- Un diseño será **más eficiente** mientras su $deff$ sea **menor que
+1**.\
+- En la práctica, como veremos más adelante en el muestreo complejo, es
+difícil lograr $deff < 1$.
+
+------------------------------------------------------------------------
+
+**Ejemplo 2: MAS con reemplazo (MASc) vs. MAS sin reemplazo (MASs)**
+
+El efecto de diseño de un **MASc** al estimar la media es:
+
+$$
+deff(\bar Y) \;=\; \frac{V_{MASc}(\bar Y)}{V_{MASs}(\bar Y)}.
+$$
+
+Sabemos que:
+
+$$
+V_{MASc}(\bar Y) = \frac{\sigma^2}{n}, 
+\qquad 
+V_{MASs}(\bar Y) = \left(1 - \frac{n}{N}\right)\frac{\sigma^2}{n}.
+$$
+
+Por lo tanto:
+
+$$
+deff(\bar Y) = \frac{\sigma^2/n}{(1 - n/N)\,\sigma^2/n} 
+= \frac{1}{1 - \frac{n}{N}}
+= \frac{N}{N-n}.
+$$
+
+Como $N/(N-n) = \dfrac{N-1}{N-n}$ para poblaciones finitas, también
+puede escribirse como:
+
+$$
+deff(\bar Y) = \frac{N-1}{N-n}.
+$$
+
+#### Ejercicio 1. Muestreo aleatorio simple (Valdivieso, 2021)
+
+El estado de California exige anualmente una evaluación de sus escuelas
+públicas, por lo que el Departamento de Educación evalúa el índice api
+(de academic performance index), que mide cuán bien va una escuela. El
+archivo api contiene este índice e información demográfica de todas las
+6194 escuelas públicas de California con al menos 100 alumnos por
+escuela.\
+
+```{r}
+library(survey)
+data(api)
+head(apipop,4)
+```
+
+Consideremos ahora un **muestro aleatorio simple sin reemplazo (MASs)**
+de escuelas públicas de tamaño 100.\
+
+```{r}
+set.seed(12345)
+N = dim(apipop)[1]
+n = 100
+index1 = sample(N,n)
+sample1 = apipop[index1,]
+```
+
+Calculamos dos variables:\
+- $fpc$: Correción por población finita. Permite ajustar las varianzas
+de las estimaciones, porque al muestrear sin reemplazo la incertidumbre
+es menor que si se muestreara con reemplazo.\
+- $pp = \frac{n}{N}$: La probabilidad de selección de cada elemento en
+la población.
+
+```{r}
+# Añadimos la variable fpc y pp
+# La variable fpc le indica al objeto svydesign que se trata de una población finita de tamaño 6194.
+# La variable pp establece la misma probabilidad de selección a cada unidad dada que se trata de un MASs
+aux = data.frame(fpc = rep(N,n), pp = rep(n/N,n))
+sample1 = cbind(sample1,aux)
+```
+
+Definimos un objeto diseño apropiado con la data y metadata apropiada
+
+```{r}
+diseMASs = svydesign(ids = ~1,fpc = ~fpc,data = sample1)
+diseMASs
+```
+
+El argumento `ids` es para indicar las variables de conglomeración, las
+cuales en nuestro caso no existen y es por ello que colocamos
+`ids = ~1`. El argumento `fpc` (de **factor de corrección para
+poblaciones finitas**) indica el tamaño de la población, con lo cual
+implícitamente asumimos que se deben aplicar las formulaciones de
+corrección para poblaciones finitas y que se está realizando un muestreo
+**sin reemplazamiento**.\
+La notación `~` indica que la variable `fpc` está ya definida en la
+muestra `sample1`.\
+Si el argumento `fpc` se omite, entonces deben indicarse las
+**probabilidades de selección** o los **pesos de muestreo**, en cuyo
+caso se estaría asumiendo implícitamente un muestreo **con
+reemplazamiento**.\
+Tanto `ids` como `fpc`, aparte de los valores por defecto, conforman la
+**metadata del diseño**.\
+
+Ahora consideremos un **muestreo aleatorio con reemplazo**:
+
+```{r}
+set.seed(12345)
+sample2 = apipop[sample(N,n, replace=TRUE),]
+sample2 = cbind(sample2,aux)
+```
+
+cuyo objeto diseño sería
+
+```{r}
+diseMASc = svydesign(ids = ~1,probs = ~pp,data = sample2)
+diseMASc
+```
+
+Supongamos ahora que estamos interesados en estimar ciertos parámetros
+poblacionales, como, por ejemplo, el número total de alumnos
+matriculados, la proporción por tipo de escuelas y las medias y
+diferencia de medias del api entre 1999 y 2000. Bajo el diseño MASs,
+esto se puede hacer mediante:
+
+```{r}
+# Número total de alumnos matriculados
+svytotal(~enroll,diseMASs)
+
+# Proporción por tipos de escuelas
+svymean(~stype, diseMASs)
+
+# Medias de api entre 1999 y 2000
+means1 = svymean(~api00+api99,diseMASs)
+means1
+
+# Diferencia de medias entre api de 1999 y 2000
+svycontrast(means1,c(api00=1,api99=-1))
+```
+
+El hecho de que en el primer resultado se obtenga NA se debe a que la
+muestra contiene algún o algunos casos perdidos. Esto puede corregirse
+eliminandólos mediante.
+
+```{r}
+svytotal(~enroll,diseMASs,na.rm=T)
+```
+
+En el caso del MASc tendríamos
+
+```{r}
+set.seed(12345)
+# Número total de alumnos matriculados
+svytotal(~enroll,diseMASc,na.rm=T)
+
+# Proporción por tipos de escuelas
+svymean(~stype, diseMASc)
+
+# Medias de api entre 1999 y 2000
+(means1 = svymean(~api00+api99,diseMASc))
+
+# Diferencia de medias entre api de 1999 y 2000
+svycontrast(means1,c(api00=1,api99=-1))
+```
+
+##### Función svydesign:
+
+`svydesign(ids, strata, weights, fpc, data)`
+
+La función `svydesign` en R se utiliza para **definir un diseño muestral
+complejo** antes de calcular estimaciones con encuestas.\
+Forma parte del paquete `survey` y permite indicar cómo fue seleccionada
+la muestra (conglomerados, estratos, factores de expansión, etc.).
+
+-   **ids**: especifica las unidades primarias de muestreo (clústeres).
+    Si la muestra es simple, se puede usar `~1`.\
+-   **strata**: indica los estratos, si la muestra fue estratificada.
+    (opcional)\
+-   **weights**: vector o variable que contiene los pesos muestrales
+    (factor de expansión). Ajusta la muestra para que represente a la
+    población. Se usa cuando hay un MASc o en cualquier diseño complejo
+    con ponderaciones.
+-   **probs**: vector que contiene las probabilidades de inclusión. El
+    paquete calcula automáticamente los pesos. Se usa cuando hay un MASc
+-   **fpc**: población finita (tamaño de la población en cada estrato o
+    clúster), usado para corrección de varianza. Se usa cuando hay un
+    MASs.\
+-   **data**: el data frame que contiene la información de la encuesta.
+
+#### Ejercicio 2. Muestreo aleatorio estratificado (MAE)
+
+Retomemos el análisis de la base de datos **api** y supongamos que ahora
+estamos interesados en un **MAE** de tamaño $200$, donde como criterio
+de estratificación usaremos el tipo de colegio (variable `stype`)
+fijando $n_E = 100$ escuelas elementales, $n_M = 50$ escuelas medias y
+$n_H = 50$ escuelas superiores.
+
+```{r}
+data(api)
+attach(apipop)
+table(stype)
+```
+
+De nuevo, nuestro interés recaerá sobre el número total de estudiantes
+matriculados y las medias de los índices **api**.
+
+```{r}
+set.seed(12345)
+index = c(sample(which(stype=="E"),100),sample(which(stype=="H"),50),
+sample(which(stype=="M"),50))
+sample1 = apipop[index,]
+```
+
+Construyamos ahora una base de datos que contenga la muestra obtenida
+más el agregado de dos variables: una asociada a los **pesos de
+muestreo** (`pw`) y otra que especifique el **tamaño del estrato** que
+servirá para determinar el **factor de corrección por finitud** (`fpc`).
+
+En el paquete **survey** uno puede encontrar también una base de datos
+similar llamada `apistrat`. Nosotros llamaremos a nuestra base de datos
+`sampleMAE`.\
+
+```{r}
+# Definimos
+N_e = 4421
+n_e = 100
+w_e = N_e/n_e
+N_h = 755
+n_h = 50
+w_h = N_h/n_h
+N_m = 1018
+n_m = 50 
+w_m = N_m/n_m
+
+# Tal que
+N = N_e + N_h + N_m
+N
+# y además
+n = n_e  + n_h + n_m
+n
+```
+
+```{r}
+aux = data.frame(pw = c(rep(w_e,n_e), rep(w_h,n_h), rep(w_m,n_m))
+, fpc = c(rep(N_e,n_e),rep(N_h,n_h), rep(N_m,n_m)))
+sampleMAE = cbind(sample1,aux)
+```
+
+Definamos ahora un objeto diseño apropiado que contenga la data y metada
+necesarias. Esto se hace con
+
+```{r}
+disMAE = svydesign(ids=~1,strata=~stype,fpc = ~fpc, data = sampleMAE)
+disMAE
+```
+
+Notése que este comando tiene con respecto al **MAS** dos diferencias: 
+
+1.  `strata = ~stype`, que especifica la variable de estratificación.\
+2.  La introducción de la variable `fpc` con el tamaño de la población
+    en cada estrato.
+
+```{r}
+# Total de estudiantes
+svytotal(~enroll,disMAE,na.rm=T)
+
+# Media del índice api para 1999 y 2000
+svymean(~api99+api00,disMAE)
+
+means2 <- svymean(~api99+api00,disMAE)
+
+# Diferencia de medias entre api de 1999 y 2000
+svycontrast(means2,c(api00=1,api99=-1))
+```
+
+Se aprecia que el MAE ha reducido (con relación al MAS) el error
+estándar de estimación. Esto es más evidente en la estimación del número
+total de estudiantes matriculados.
+
+```{r}
+# Total de estudiantes
+svytotal(~enroll,diseMASc,na.rm=T)
+
+# Media del índice api para 1999 y 2000
+svymean(~api99+api00,diseMASc)
+
+# Diferencia de medias entre api de 1999 y 2000
+svycontrast(means1,c(api00=1,api99=-1))
+```
+
+\
+
+```{r}
+# Comparemos nuestros estimadores con los parámetros poblacionales
+mean(apipop$api00) # Media poblacional de api00
+prop.table(table(apipop$stype)) # Proporciones poblacionales por tipo de escuela
+sum(apipop$enroll) # Total poblacional de alumnos
+
+```
+
+### 1.5. Eficiencia del MAE
+
+$$
+Var(\bar{Y}_{MAE}) = \sum_{h=1}^{H} \left(\frac{N_h}{N}\right)^2 Var(\bar{Y}_h)
+$$
+
+frente a
+
+$$
+Var(\bar{Y}_{MAS}) = \left(1 - f\right)\frac{S^2}{n}
+$$
+
+-   El **MAE** “separa” la población en grupos internos más homogéneos:
+    reduce la variación **dentro** de estratos y aísla la variación
+    **entre** estratos en los pesos $W_h$ (que no contribuye a la
+    varianza muestral si se fija $n_h$).
+-   El **MAS** mezcla toda la heterogeneidad, por lo que su varianza
+    capta tanto la variación dentro como la entre estratos.
+-   Por eso, $Var(\bar Y_{MAE}) \le Var(\bar Y_{MAS})$, con igualdad
+    solo en casos límite (estratos con mismas medias y dispersión). En
+    general, el **MAE** siempre es igual o más eficiente.
+
+#### Ejercicio 3. Eficiencia del MAE
+
+A partir del censo de Lima Metropolitana, determine la proporción de
+personas que trabajan utilizando un MASs y un MAE. Compare el estimado y
+la desviación estándar.
+
+**Población:** Ciudadanos de Lima Metropolitana\
+**N:** 9,569,468\
+**X:** Número de personas que trabaja ({'Si trabaja', 'No trabaja'})\
+**Parámetro:** Proporción de la población que trabaja ($\rho$)\
+**n**: 300\
+**p_s**: 1/N\
+**Muestreo probabilístico**\
+**Muestra:** $X_1, X_2, \ldots, X_{300} \rightarrow \hat{\rho}$\
+**Estadístico:** Media muestral ($\hat{\rho}$)\
+**Proporción muestral:**\
+$\hat{p} = \frac{1}{n} \sum_{i=1}^{n} X_i$\
+
+```{r}
+# Definimos la variable como numérica
+censo_2017$trabajo <- ifelse(censo_2017$c5_p16 == "si, trabajó por algún pago", 1,
+                          ifelse(censo_2017$c5_p16 == "no, trabajó por algún pago", 0, NA))
+```
+
+```{r}
+# Diseñamos nuestro MASs
+set.seed(12345)
+N <- nrow(censo_2017) # Número de filas
+n <- 300 # Tamaño de muestra
+muestra_censo <- censo_2017[sample(N, n, replace = FALSE), c("trabajo")] # Muestra
+muestra_censo$fpc <- N
+diseMASs = svydesign(ids = ~1,fpc = ~fpc,data = muestra_censo)
+diseMASs
+```
+
+```{r}
+# Proporción real de la población que trabaja
+prop_poblacion <- mean(censo_2017$trabajo, na.rm = TRUE)
+cat("Proporción poblacional que trabaja:", prop_poblacion, "\n")
+```
+
+```{r}
+# Proporción que trabaja en el muestro aleatorio simple MASs
+mas <- svymean(~trabajo,diseMASs,na.rm=T )
+mas
+```
+
+**PREGUNTA:** ¿Sería el parámetro o el estadístico? ¿Sería el estimando,
+el estimador o el estimado?
+
+```{r}
+# Ahora vamos por el MAE
+Nh <- table(censo_2017$c5_p2)
+Nh
+N <- nrow(censo_2017) # Número de filas
+n <- 300 # Tamaño de muestra
+```
+
+```{r}
+set.seed(12345)
+# Índices de cada estrato
+N_hombre <- which(censo_2017$c5_p2 == "hombre")
+N_mujer <- which(censo_2017$c5_p2 == "mujer")
+n_hombre <- 150
+n_mujer <- 150
+
+# Muestreo fijo: 150 en cada grupo
+muestra_h_idx <- sample(N_hombre, n_hombre)
+muestra_m_idx <- sample(N_mujer, n_mujer)
+
+# Combinar índices y extraer muestra
+idx_total <- c(muestra_h_idx, muestra_m_idx)
+muestra_MAE <- censo_2017[idx_total, ]
+```
+
+```{r}
+# Población total por estrato
+Nh <- table(censo_2017$c5_p2)
+
+# Añadir fpc correspondiente
+muestra_MAE$fpc <- ifelse(muestra_MAE$c5_p2 == "hombre",
+                          Nh["hombre"], Nh["mujer"])
+```
+
+```{r}
+# Diseñamos nuestro MAE estratificando según el género
+diseMAE <- svydesign(ids = ~1, strata = ~c5_p2, fpc = ~fpc, data = muestra_MAE)
+```
+
+```{r}
+# Proporción que trabaja en MAE
+mae <- svymean(~trabajo, diseMAE, na.rm = TRUE)
+mae
+```
+
+```{r}
+# Calculamos el DEFF
+SE_mas <- SE(mas)[1]
+SE_mae <- SE(mae)[1]
+
+DEFF_MAE_vs_MAS <- (SE_mae^2) / (SE_mas^2)
+DEFF_MAE_vs_MAS
+```
+
+Observamos que el MAE presenta una ligera reducción en el error estándar
+respecto al MASs. Esto significa que el muestreo estratificado por
+género es más eficiente que el simple, aunque en esta muestra puntual el
+estimador del MAE haya quedado ligeramente más alejado del parámetro
+real. Esto se observa porque su `DEFF < 1`. En repetidas muestras, el
+MAE tendería a producir estimaciones más estables.\
+
+También podemos calcular el efecto de diseño directamente específicando
+el parámetro `deff` en `svymean`.\
+
+```{r}
+mae <- svymean(~trabajo, diseMAE, deff = "srs", na.rm = TRUE)
+survey::deff(mae)
+```
+
+Asimismo, podemos calcular la proporción que trabaja por estrato
+mediante el comando `svyby`
+
+```{r}
+svyby(~trabajo, ~c5_p2, diseMAE, svymean, na.rm = TRUE)
+```
+
+#### Ejercicio 4. Pesos muestrales
+
+Calcula los pesos muestrales para el ejercicio anterior. Suma los pesos
+muestrales ¿Qué representa este número? Suma los pesos muestrales por
+género, ¿qué número se obtiene?
+
+```{r}
+Nh <- table(censo_2017$c5_p2)
+nh <- c(hombre = 150, mujer = 150)
+
+# Pesos muestrales estraficados
+w_h <- Nh / nh
+w_h
+```
+
+**PREGUNTA:** ¿Por qué el peso muestral es ligeramente mayor para las
+mujeres que para los hombres?
+
+```{r}
+# Le asignamos el peso a cada muestra
+muestra_MAE <- muestra_MAE %>%
+  mutate(w = w_h[c5_p2])
+```
+
+```{r}
+# Sumamos los pesos muestrales de nuestra muestra de 300 casos
+sum(muestra_MAE$w)
+```
+
+Vemos que al sumar los pesos muestrales diferenciados por estratos se
+obtiene el total de la población.
+
+```{r}
+# Población por género (suma de pesos dentro de cada estrato)
+pop_por_genero <- muestra_MAE %>%
+  group_by(c5_p2) %>%
+  summarise(poblacion_est = sum(w))
+
+pop_por_genero
+```
+
+Si sumamos los pesos muestrales de cada estrato, se obtiene la población
+del estrato
+
+#### Ejercicio 5: Estratificación por grupos de edad
+
+Crea los grupos de edad "Menor a 15 años", "15 a 30 años", "30 a 60
+años" y "Más de 60 años". Con la ayuda de un muestro estratificado de
+tamaño $n=300$, encuestra la edad promedio de la población.
+
+```{r}
+# Generamos la variable de edad numérica a partir del factor 'c5_p4_1'
+censo_2017$edad <- as.numeric(gsub("[^0-9]", "", censo_2017$c5_p4_1)) 
+```
+
+```{r}
+# Generamos la variable grupo de edad haciendo los cortes respectivos
+censo_2017 <- censo_2017 %>%
+  mutate(grupo_edad = cut(
+    edad,
+    breaks = c(-Inf, 15, 30, 60, Inf),
+    labels = c("Menor a 15", "15 a 30", "30 a 60", "Más de 60"),
+    right = FALSE
+  ))
+
+table(censo_2017$grupo_edad)
+```
+
+```{r}
+N <- nrow(censo_2017) # población
+Nh <- table(censo_2017$grupo_edad) # estratos
+n <- 300 # muestra total
+nh <- c("Menor a 15" = 75,
+        "15 a 30"    = 75,
+        "30 a 60"    = 75,
+        "Más de 60"  = 75) # tamaños de muestra equitativos para cada grupo
+```
+
+```{r}
+# Colocamos índices para seleccionar a cada estrato
+idx_menos_15  <- which(censo_2017$grupo_edad == "Menor a 15")
+idx_15_30  <- which(censo_2017$grupo_edad == "15 a 30")
+idx_30_60  <- which(censo_2017$grupo_edad == "30 a 60")
+idx_mas_60 <- which(censo_2017$grupo_edad == "Más de 60")
+
+# Muestra equitativa para cada estrato
+muestra_equitativa <- c(
+  sample(idx_menos_15,  nh["Menor a 15"]),
+  sample(idx_15_30,  nh["15 a 30"]),
+  sample(idx_30_60,  nh["30 a 60"]),
+  sample(idx_mas_60, nh["Más de 60"])
+)
+
+# Seleccionamos nuestra muestra estratificada
+muestra_MAE <- censo_2017[muestra_equitativa, ]
+
+# Añadimos los pesos de expansión a cada estrato
+Nh_df <- data.frame(grupo_edad = names(Nh), Nh = as.numeric(Nh))
+
+muestra_MAE <- muestra_MAE %>%
+  left_join(Nh_df, by = "grupo_edad") %>%
+  mutate(w = Nh / nh[as.character(grupo_edad)])
+```
+
+```{r}
+# Realizamos nuestro diseño muestral estratificado utilizando los pesos muestrales de cada estrato
+diseMAE_edad <- svydesign(
+  ids     = ~1,
+  strata  = ~grupo_edad,
+  weights = ~w,
+  data    = muestra_MAE
+)
+# Estimamos edad promedio poblacional
+svymean(~edad, diseMAE_edad, na.rm = TRUE)
+```

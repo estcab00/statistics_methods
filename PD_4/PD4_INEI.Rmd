@@ -1,0 +1,1121 @@
+---
+title: "PD4 - Métodos de Estimación"
+author: 
+  - "Profesor: Angelo Cozzubo"
+  - "Jefe de Práctica: Esteban Cabrera"
+date: "2025-09-16"
+output:
+  pdf_document: default
+  html_document: default
+editor_options: 
+  markdown: 
+    wrap: 72
+  chunk_output_type: inline
+header-includes:
+  - \usepackage{newunicodechar}
+  - \newunicodechar{−}{-} % mapear U+2212 a guion ASCII
+---
+
+## Librerías
+
+```{r, message=FALSE, warning=FALSE, echo=TRUE}
+suppressPackageStartupMessages({
+  library(combinat)
+  library(arrow)
+  library(ggplot2)
+  library(survey)
+  library(sampling)
+  library(SDAResources)
+  library(haven)
+  library(dplyr)
+  library(stringr)
+})
+```
+
+```{r}
+# Limpiar el ambiente
+rm(list=ls())
+```
+
+## 1. Muestreo por conglomerados
+
+El muestreo por conglomerados es un diseño de muestreo probabilístico en
+el que la unidad primaria de selección no son los individuos, sino
+grupos naturales de ellos llamados conglomerados (por ejemplo: manzanas,
+escuelas, familias, comunidades). En lugar de seleccionar elementos
+dispersos en toda la población (como en el MAS), se eligen conglomerados
+completos o una muestra de unidades dentro de los conglomerados
+seleccionados. Los conglomerados deben cubrir toda la población y ser
+mutuamente excluyentes.\
+
+El muestreo por conglomerados se parte de una estructura de
+subpoblaciones que conforman una partición de la poblacion, como ocurre
+en el muestreo estratificado, pero la similitud termina allí. En el
+muestreo estratificado se obtiene una muestra de cada estrato. En el
+muestreo por conglomerado se obtiene una muestra de conglomerados. Más
+aun, a fin de obtener diseños óptimos, la idea es que los conglomerados
+sean muy homogéneos entre sí y heterogéneos al interior, característica
+contraria a la de los estratos.\
+
+Entre las razones para optar por un muestreo de este tipo, esta que es
+difícil, costoso o inviable construir una lista de unidades de
+observación para el marco muestral o que la población podría estar muy
+dispersa geográficamente o aparecer en cúmulos naturales como familias,
+cárceles, hospitales o escuelas.\
+
+Si bien, al contrario de un muestreo estratificado, un muestreo por
+conglomerados tiende a disminuir la precisión de las estimaciones, el
+muestreo por conglomerados es el diseño más utilizado en encuestas sobre
+grandes poblaciones dada su economía y sencillez en el trabajo de
+campo.\
+
+|   | Muestreo Estratificado | Muestreo por Conglomerados |
+|------------------------|------------------------|------------------------|
+| **Definición** | La población se divide en **estratos homogéneos** y se selecciona una muestra en cada uno. | La población se divide en **grupos naturales (conglomerados)** y se seleccionan conglomerados completos o muestras dentro de ellos. |
+| **Objetivo principal** | Asegurar **representatividad** de todos los subgrupos (estratos). | Reducir **costos y logística** al trabajar con unidades agrupadas físicamente o geográficamente. |
+| **Homogeneidad interna** | Estratos: **homogéneos** internamente, heterogéneos entre sí. | Conglomerados: **heterogéneos** internamente, parecidos entre sí. |
+| **Precisión** | **Mayor precisión** que un MAS, varianza más baja. | **Menor precisión** que un MAS, por correlación intra-cluster. |
+| **Pesos de diseño** | Se calculan según la fracción de muestreo en cada estrato. | Se calculan según la probabilidad de selección del conglomerado y unidades dentro. |
+| **Ejemplos** | En educación superior: Facultades (Ingeniería, Derecho, Medicina), tomar alumnos de cada una. | En educación superior: Escoger universidades al azar y encuestar a todos los alumnos en ellas. |
+|  | Hogares: Niveles socioeconómicos (alto, medio, bajo). | Hogares: Seleccionar manzanas y encuestar a todos los hogares de ellas. |
+|  | Rendimiento académico: Grados (primaria, secundaria). | Rendimiento académico: Escoger colegios y encuestar a todos los alumnos del colegio elegido. |
+|  | Opinión política: Regiones o departamentos. | Opinión política: Seleccionar distritos completos y encuestar dentro de ellos. |
+
+En un **MAS**, las unidades seleccionadas son los **elementos
+observados**.\
+En un **muestreo por conglomerados**, las **unidades seleccionadas
+(primarias)** son los conglomerados, y los elementos observados en su
+interior constituyen las **unidades secundarias**. Entonces tenemos que:
+
+-   La población estará conformada por $N$ **unidades primarias**
+    (conglomerados), llamadas **UPM** (Unidades Primarias de Muestreo).\
+-   En cada UPM $i$ existen $M_i$ **unidades secundarias**, llamadas
+    **USM** (Unidades Secundarias de Muestreo).\
+-   Variable de interés: $y$, cuyo valor para la j-ésima USM dentro de
+    la UPM $i$ se denota por $y_{ij}$.
+
+------------------------------------------------------------------------
+
+### Notaciones
+
+$$
+K = \sum_{i=1}^N M_i \quad \text{(número total de USM en la población)}
+$$
+
+$$
+n = \text{número de UPM en la muestra}
+$$
+
+$$
+m_i = \text{número de USM en la muestra dentro de la UPM i}
+$$
+
+------------------------------------------------------------------------
+
+### Variables indicadoras
+
+Definimos la variable aleatoria indicadora:
+
+$$
+\pi_{ij} =
+\begin{cases}
+1 & \text{si el elemento } y_{ij} \text{ es seleccionado en la muestra} \\
+0 & \text{en caso contrario}
+\end{cases}
+$$
+
+Esta puede descomponerse como:
+
+$$
+\pi_{ij} = \pi_{j|i}\,\pi_i
+$$
+
+-   $\pi_{j|i} = 1$ si, al seleccionarse la UPM $i$, también se
+    selecciona la USM $j$ en segunda etapa.\
+-   $\pi_i = 1$ si, y solo si, la UPM $i$ es seleccionada en la primera
+    etapa.
+
+Si ambas etapas se hacen mediante un **MASs**, la probabilidad es:
+
+$$
+P(\pi_{ij} = 1) = \frac{n\,m_i}{N\,M_i}
+$$
+
+En un muestreo de **una etapa** solo se seleccionan las UPM, por lo que:
+
+$$
+P(\pi_i = 1) = \frac{n}{N}
+$$
+
+------------------------------------------------------------------------
+
+| Denominación | Parámetro poblacional | Estimador puntual |
+|------------------------|------------------------|------------------------|
+| Total de la UPM i | $$T_i = \sum_{j=1}^{M_i} y_{ij}$$ | $$\hat{T}_i = \frac{M_i}{m_i}\sum_{j=1}^{M_i} y_{ij}\,\pi_{j|i}$$ |
+| Media en la UPM i | $$\mu_i = \frac{1}{M_i}\sum_{j=1}^{M_i} y_{ij}$$ | $$\bar{Y}_i = \frac{1}{m_i}\sum_{j=1}^{M_i} y_{ij}\,\pi_{j|i}$$ |
+| Media global | $$\mu = \frac{1}{K}\sum_{i=1}^N\sum_{j=1}^{M_i} y_{ij}$$ | $$\bar{Y} = \frac{1}{K}\sum_{i=1}^N \sum_{j=1}^{M_i} \frac{N M_i}{n m_i}\, y_{ij}\,\pi_{ij}$$ |
+| Varianza en la UPM i | $$\sigma_i^2 = \frac{1}{M_i-1}\sum_{j=1}^{M_i}(y_{ij} - \mu_i)^2$$ | $$S_i^2 = \frac{1}{m_i-1}\sum_{j=1}^{M_i}(y_{ij} - \bar{Y}_i)^2\,\pi_{j|i}$$ |
+| Varianza entre UPM | $$\sigma_c^2 = \frac{1}{N-1}\sum_{i=1}^N (T_i - \tfrac{K}{N}\mu)^2$$ | $$S_c^2 = \frac{1}{n-1}\sum_{i=1}^N (M_i\bar{Y}_i - \tfrac{K}{N}\bar{Y})^2\,\pi_i$$ |
+
+------------------------------------------------------------------------
+
+### Insesgadez del estimador de la media
+
+El estimador puntual de la media poblacional toma forma particular para
+ser **insesgado**:
+
+$$
+E(\bar{Y}) = \frac{1}{K}\sum_{i=1}^N \sum_{j=1}^{M_i} \frac{N M_i}{n m_i}\, y_{ij}\, E(\pi_{ij})
+$$
+
+Como
+
+$$
+E(\pi_{ij}) = \frac{n m_i}{N M_i},
+$$
+
+entonces:
+
+$$
+E(\bar{Y}) = \frac{1}{K}\sum_{i=1}^N \sum_{j=1}^{M_i} y_{ij} = \mu
+$$
+
+Es insesgado para la media poblacional.
+
+## 2. Muestreo por conglomerados de una etapa
+
+En un **MASs** se selecciona una muestra de $n$ UPM (unidades primarias
+de muestreo)\
+y se mide la variable de interés en **todos los elementos** de los
+conglomerados seleccionados.\
+De este modo, para el muestreo por conglomerados de una etapa se cumple
+que:
+
+$$
+m_i = M_i
+$$
+
+### Estimador de la media global
+
+El estimador insesgado de la media global $\mu$ es:
+
+$$
+\bar{Y} = \frac{1}{K} \sum_{i=1}^N \sum_{j=1}^{M_i} \frac{N}{n}\, y_{ij}\,\pi_i
+= \sum_{i=1}^N \frac{N}{nK} T_i \pi_i
+= \sum_{i=1}^N \frac{\pi_i}{nM} T_i
+\tag{4.1}
+$$
+
+donde $M = K/N$ es el tamaño promedio de los conglomerados\
+y $T_i = \sum_{j=1}^{M_i} y_{ij}$ es el total del conglomerado $i$.
+
+Esto puede escribirse también como:
+
+$$
+\bar{Y} = \frac{1}{n}\sum_{i=1}^N \left(\frac{T_i}{M}\right)\pi_i
+$$
+
+lo cual sugiere tratar a los **totales promedio de conglomerado**
+$\tfrac{T_i}{M}$\
+como observaciones en un MASs.
+
+#### Ejercicio 1. Censo de Población y Vivienda 2017.
+
+```{r}
+# Cargamos el Censo de Población 2017 para Lima Metropolitana
+censo_2017 <- read_parquet("../datos/cpv2017_pob 1214 Lima.parquet")
+censo_2017$edad <- as.numeric(gsub("[^0-9]", "", censo_2017$c5_p4_1)) 
+head(censo_2017)
+```
+
+```{r}
+# Calculamos los totales por distrito y parámetros poblacionales
+# Mi = tamaño del conglomerado i (número de personas en el distrito en la base)
+# Ti = total de y en el distrito i (suma de edades)
+by_dist <- censo_2017 %>%
+  group_by(ccdi) %>%
+  summarise(
+    Mi = n(),
+    Ti = sum(edad, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  filter(Mi > 0)
+
+N  <- nrow(by_dist) # número de distritos (conglomerados)
+K  <- sum(by_dist$Mi) # total de elementos
+Mbar <- K / N # tamaño promedio de conglomerado (poblacional)
+
+# Media poblacional "verdadera" de y
+Ybar_pop <- mean(censo_2017$edad, na.rm = TRUE)
+
+# Seleccionamos una muestra de n distritos (mediante un SRS sin reemplazo)
+set.seed(2025)
+n <- 10 # 10 distritos
+muestra_ids <- sample(by_dist$ccdi, size = n, replace = FALSE)
+
+by_dist <- by_dist %>%
+  mutate(pi_i = if_else(ccdi %in% muestra_ids, 1L, 0L))
+
+# Hallamos el estimador
+# Forma "con indicador":
+Ybar_hat_41 <- sum( (by_dist$pi_i / (n * Mbar)) * by_dist$Ti )
+
+# Forma equivalente: promedio sobre los distritos muestreados de (Ti / Mbar)
+Ybar_hat_41_eq <- mean( by_dist$Ti[by_dist$pi_i == 1] / Mbar )
+
+# Comparamos con la media poblacional
+data.frame(
+  N_conglomerados = N,
+  n_muestra = n,
+  Mbar = Mbar,
+  Ybar_hat_41 = Ybar_hat_41,
+  Ybar_hat_41_eq = Ybar_hat_41_eq,
+  Ybar_poblacional = Ybar_pop
+)
+```
+
+Se observa que el estimador insesgado de la media global $\hat{\bar Y}$
+no necesariamente coincide con la media poblacional en una única
+muestra, sino que su propiedad de insesgamiento se cumple en promedio al
+repetir el proceso de muestreo muchas veces. Al seleccionar 10 distritos
+de un total de 43, el estimador resultó en **40.0 años** frente a los
+**33.0 años** de la población completa.\
+
+La **variabilidad muestral** es particularmente alta en diseños por
+conglomerados porque los distritos son heterogéneos entre sí (hay
+distritos con población de mayor edad y otros distritos "más jóvenes").
+Se se repite el muestreo muchas veces, el promedio de todos los
+estimadores se acercaría al verdadero valor poblacional, aunque la
+dispersión sería mayor que en un muestreo aleatorio simple del mismo
+tamaño. Por ello, en este tipo de diseños es importante considerar la
+**varianza asociada** al estimador y no sorprenderse por discrepancias
+en una sola realización.
+
+### Varianza del estimador
+
+Por la teoría del MASs, la varianza de este estimador es:
+
+$$
+V(\bar{Y}) = \left(1-\frac{n}{N}\right)\frac{\sigma_m^2}{n}
+$$
+
+donde
+
+$$
+\sigma_m^2 = \frac{1}{N-1}\sum_{i=1}^N \left(\frac{T_i}{M}-\mu\right)^2
+$$
+
+Un estimador insesgado de esta varianza es la varianza muestral entre
+conglomerados:
+
+$$
+S_m^2 = \frac{1}{n-1}\sum_{i=1}^N \left(\frac{T_i}{M}-\bar{Y}\right)^2 \pi_i
+$$
+
+------------------------------------------------------------------------
+
+### Error estándar
+
+El error estándar de la media estimada es:
+
+$$
+\widehat{SE}(\bar{Y}) = \sqrt{\widehat{V}(\bar{Y})}
+= \sqrt{\left(1-\frac{n}{N}\right)\frac{S_m^2}{n}}
+$$
+
+------------------------------------------------------------------------
+
+### Tamaño de muestra requerido
+
+Si contamos con información de un **piloto** (o de un estudio previo)
+sobre $S_m^2$,\
+podemos calcular el tamaño de muestra requerido para un nivel de
+confianza\
+$100(1-\alpha)\%$ y un error máximo de estimación $e$:
+
+$$
+n = \frac{z_{1-\alpha/2}^2\,S_m^2\,N}{z_{1-\alpha/2}^2\,S_m^2 + e^2 N}
+$$
+
+#### Ejercicio 2. Evaluación Censual de Estudiantes 2019 (Valdivieso, 2021)
+
+La unidad de medición de la calidad de los aprendizajes del Ministerio
+de Educación publicó el 2020 los resultados de la evaluación censal de
+estudiantes (ECE) 2019. La página web correspondiente contiene
+información variada, entre la que destacan las bases de datos en formato
+SPSS no solo de la ECE 2019 sino también la de años anteriores. Nosotros
+usaremos los datos de la población objetivo de los rendimientos en el
+segundo grado de secundaria de la Dirección Regional de Amazonas (DRE
+Amazonas). Son datos censales, aunque en el caso del segundo grado se
+incluyen solo a aquellas escuelas con más de 5 alumnos. Las variables de
+interés para esta base de datos serán los puntajes de evaluación en
+Lectura, Matemáticas y Ciencia y Tecnología (todas en una escala Rasch
+normalizada a 500 puntos).\
+Descargamos la base de datos desde
+<http://umc.minedu.gob.pe/evaluacion-muestral-2019/>
+
+```{r}
+ece19 <- haven::read_spss("../datos/2P_EM_2019_WEB.sav") # Lee el archivo en formato .sav
+ece19 <- as.data.frame(ece19) # Convierte a data.frame (por defecto es tibble)
+save(ece19, file="../datos/ece19.RData")
+head(ece19)
+```
+
+Ahora cargamos el archivo nuevamente y filtramos el departamento de
+interés
+
+```{r}
+load("../datos/ece19.RData")
+ece19Am <- ece19[ece19$nom_dre == "Amazonas", ]
+tau_L <- ece19Am$M500_L
+hist(tau_L)
+```
+
+Un problema con el estimador insesgado es que este posee en general una
+varianza grande, situación que se torna más crítica cuando los
+conglomerados son de distintos tamaños. Ello es natural, pues la
+varianza de este es la de los elementos $\bar{M}_i$, los cuales poseen
+un denominador común, pero totales que varían mucho según la cantidad de
+unidades que contiene el conglomerado. 
+
+Para ilustrar ello, retomemos la data de la **ECE 2019**, donde los
+conglomerados naturales en dicha población son los colegios. Supongamos
+ahora que deseamos estimar insesgadamente el rendimiento medio en
+Lectura de los alumnos de la **DRE Amazonas** con un margen de error de
+no más de 5 puntos y una confianza del 95 %, usando un muestreo por
+conglomerados de una etapa. 
+
+Si analizamos los **totales de rendimiento** de los colegios de esta
+población en el histograma, vemos que, en efecto, este es altamente
+variable.\
+
+Para calcular el tamaño de muestra (número de colegios) requeriremos
+estimar la varianza entre los elementos $\bar{M}_i$ de los colegios. Si
+bien esta cantidad la podríamos obtener de un estudio piloto o un
+muestreo pasado, aquí la obtendremos para no desenfocarnos de nuestra
+data censal.\
+
+```{r}
+K = dim(ece19Am)[1] #Número de estudiantes en Amazonas
+(N = length(unique(ece19Am$ID_IE))) #Número de colegios en Amazonas
+```
+
+```{r}
+Mbar = K/N
+tau = aggregate(ece19Am$M500_L,by=list(ece19Am$ID_IE),sum)
+Sm2 = var(tau$x/Mbar,na.rm=T)
+```
+
+```{r}
+Sm2
+
+```
+
+El número de colegios a seleccionarse será:
+
+```{r}
+d2 = 25*N/(qnorm(0.975)^2)
+ceiling(Sm2*N/(d2 + Sm2))
+```
+
+Este número es sumamente alto e implica prácticamente un censo. Por
+ello, en la práctica se suele optar por seleccionar un número menor de
+conglomerados, aceptando un aumento en la varianza, ya que el muestreo
+por conglomerados, aunque menos preciso que un muestreo aleatorio simple
+(MAS), ofrece ciertas ventajas prácticas y metodológicas.\
+
+Algunas ya mencionadas anteriormente, entre los principales motivos se
+encuentran:
+
+1.  **Factibilidad operativa y logística**\
+    Seleccionar directamente a los individuos en toda la población sería
+    costoso e impracticable. Al agrupar las unidades de análisis en
+    conglomerados naturales (por ejemplo, colegios, secciones o aulas),
+    se facilita la organización del trabajo de campo, reduciendo tiempos
+    y recursos necesarios para la recolección de datos.
+
+2.  **Reducción de costos**\
+    La concentración geográfica de los conglomerados disminuye
+    significativamente los gastos de transporte, supervisión y
+    coordinación, lo que permite viabilizar estudios de gran escala con
+    presupuestos limitados.
+
+3.  **Acceso y control administrativo**\
+    En encuestas educativas o de salud, resulta más sencillo obtener
+    permisos y coordinar el levantamiento de información a nivel de
+    instituciones (colegios, hospitales) que a nivel de cada individuo
+    de manera independiente.
+
+4.  **Disponibilidad de marcos muestrales**\
+    En muchas aplicaciones, se dispone de listados confiables a nivel de
+    conglomerados (instituciones, localidades, secciones) y no de
+    listados exhaustivos de la población individual. El muestreo por
+    conglomerados permite entonces aprovechar dichos marcos.
+
+### Estimador de razón
+
+Hemos asumido indirectamente que $K$ o $M$ eran cantidades
+conocidas.Usualmente, sin embargo, estos se desconocen.
+
+Si retomamos el estimador insesgado de $(\mu)$:
+
+$$
+\bar{Y} = \frac{\sum_{i=1}^{N} \phi_i}{n \, M}
+$$
+
+vemos que una idea para salvar tal problema podría consistir en estimar
+$M$ como el tamaño promedio de solo los conglomerados seleccionados en
+la muestra; vale decir:
+
+$$
+\hat{\bar{M}} = \frac{1}{n}\sum_{i=1}^{N} M_i \, \phi_i
+$$
+
+Si hacemos esto, obtendremos entonces el llamado **estimador de razón**
+de $(\mu)$:
+
+$$
+\bar{Y}_r = \frac{\sum_{i=1}^{N} \phi_i \, \eta_i}{\sum_{i=1}^{N} M_i \, \eta_i}
+$$
+
+Este, como su nombre lo sugiere, es un cociente o una razón entre dos
+variables aleatorias.\
+Podemos, asimismo, estimar un tamaño de muestra de conglomerados que nos
+permita estimar $\mu$ con un error máximo de $e$ yun nivel de confianza
+del $100(1 − \alpha)\%$. Este es:
+
+$$
+n \;=\; 
+\frac{N S_r^2}{\; N \left( \frac{e \,\bar{M}}{z_{1-\alpha/2}} \right)^2 + S_r^2 } \,,
+$$
+
+donde:
+
+-   $N$ = número total de conglomerados en la población,\
+-   $S_r^2$ = varianza de los totales de conglomerado respecto al
+    estimador de razón,\
+-   $\bar{M}$ = tamaño promedio del conglomerado,\
+-   $e$ = error máximo admisible (margen de error),\
+-   $z_{1-\alpha/2}$ = valor crítico de la normal estándar asociado al
+    nivel de confianza.\
+    Cabe indicar, sin embargo, que esta fórmula es válida para tamaños
+    de muestra suficientemente grandes y que el sesgo del estimador de
+    razón se hace cada vez más despreciable conforme aumenta $n$. Por lo
+    común, la varianza de este estimador resulta ser mucho menor que la
+    del estimador insesgado, en especial si los tamaños de los
+    conglomerados muestran una alta heterogeneidad.\
+
+***Pregunta: ¿Qué sucede con el estimador insesgado y de razón para***
+$\mu$ cuando los tamaños de los conglomerados son todos iguales?\
+
+## 3. Muestreo por conglomerado de dos o más etapas
+
+En muchas situaciones, sin embargo, los conglomerados pueden ser
+demasiado similares o numerosos, de modo que el análisis de todas las
+subunidades dentro de una unidad primaria sería un desperdicio de
+recursos. En estos casos, podría ser más eficiente y económico tomar una
+**submuestra dentro de cada UPM**. Este procedimiento se denomina
+**muestreo por conglomerados bietápico** y se resume como sigue:
+
+-   Se considera un MASs de tamaño $n$ sobre la población de $N$ UPM.\
+-   Se considera un MASs de $m_i$ USM dentro de cada UPM $i$
+    seleccionada.
+
+Como vimos en la Tabla 4.1, un estimador insesgado de la media global
+poblacional $\mu$ viene dado por:
+
+$$
+\bar{Y} = \frac{1}{K} \sum_{i=1}^N \left( \frac{N M_i}{n m_i} 
+   \sum_{j=1}^{M_i} y_{ij} \phi_{ij} \right),
+$$
+
+donde $M_i$ es el tamaño del conglomerado $i$, y $\phi_{ij}$ es el
+indicador de inclusión de la unidad $j$ dentro de la UPM $i$.
+
+------------------------------------------------------------------------
+
+Dado que ahora se toman muestras en **dos etapas**, la varianza de este
+estimador posee dos componentes:
+
+1.  Una debida a la **variabilidad entre las UPM**.\
+2.  Otra debida a la **variabilidad entre las USM** al interior de cada
+    UPM.
+
+Concretamente, se puede probar (más adelante mostraremos un caso más
+general) que:
+
+$$
+V(\bar{Y}) \;=\; 
+\left(1 - \frac{n}{N}\right) \frac{\sigma_c^2}{n \, \bar{M}^2}
+\;+\;
+\frac{1}{n \, \bar{M}^2 N} 
+\sum_{i=1}^N 
+\left(1 - \frac{m_i}{M_i}\right) 
+M_i^2 \frac{\sigma_i^2}{m_i},
+\tag{4.2}
+$$
+
+donde:
+
+-   $\sigma_c^2$ es la varianza **entre UPM**,\
+-   $\sigma_i^2$ es la varianza **al interior de la UPM** $i$,\
+-   $\bar{M}$ es el tamaño promedio de las UPM.
+
+## 4. La correlación intraclúster y el efecto de diseño
+
+Para comparar un muestreo por conglomerados con un muestreo aleatorio
+simple (MAS), es útil introducir una medida que refleje la variabilidad
+**dentro** de los conglomerados en relación con la variabilidad
+**total** de la población. Consideremos la siguiente descomposición de
+la variabilidad total, medida por la **suma de cuadrados total**:
+
+$$
+\mathrm{SCT} \;=\; \sum_{i=1}^{N}\sum_{j=1}^{M_i}\bigl(y_{ij}-\mu\bigr)^2,
+$$
+
+donde $y_{ij}$ es la observación $j$ en el conglomerado $i$, $\mu$ es la
+media poblacional, $N$ es el número de conglomerados y $M_i$ el tamaño
+del conglomerado $i$.
+
+Sumando y restando la media del conglomerado $i$, $\mu_i$, en el término
+cuadrático, se obtiene la descomposición:
+
+$$
+\underbrace{\sum_{i=1}^{N}\sum_{j=1}^{M_i}(y_{ij}-\mu)^2}_{\mathrm{SCT}}
+\;=\;
+\underbrace{\sum_{i=1}^{N} M_i(\mu_i-\mu)^2}_{\mathrm{SCC}}
+\;+\;
+\underbrace{\sum_{i=1}^{N}\sum_{j=1}^{M_i}(y_{ij}-\mu_i)^2}_{\mathrm{SCE}},
+$$
+
+donde: - $\mathrm{SCC}$: **suma de cuadrados entre** conglomerados, -
+$\mathrm{SCE}$: **suma de cuadrados dentro** de los conglomerados (o
+“del error”).
+
+Esta descomposición se resume en la siguiente **tabla ANOVA**:
+
+| Fuente de variabilidad      | Sumas de cuadrados | Nº de términos |
+|-----------------------------|--------------------|----------------|
+| Entre conglomerados         | $\mathrm{SCC}$     | $N$            |
+| Dentro de los conglomerados | $\mathrm{SCE}$     | $K - N$        |
+| Total                       | $\mathrm{SCT}$     | $K$            |
+
+> Aquí $K=\sum_{i=1}^{N} M_i$ es el **total de observaciones** en la
+> población.
+
+------------------------------------------------------------------------
+
+Sobre esta base, una medida de **homogeneidad interna** de los
+conglomerados es el **coeficiente de determinación ajustado**:
+
+$$
+R_a^2 \;=\; 1 \;-\; \Bigl(\frac{K}{K-N}\Bigr)\frac{\mathrm{SCE}}{\mathrm{SCT}}.
+$$
+
+Cuanto más cercano esté $R_a^2$ a 1, más **homogéneos** son los
+conglomerados en su interior y mayor proporción de la variabilidad total
+se explica por las **diferencias entre medias** de conglomerados.
+
+Si todos los conglomerados tienen el mismo tamaño $M_i=M$, entonces
+
+$$
+R_a^2 \;=\; 1 \;-\; \Bigl(\frac{M}{M-1}\Bigr)\frac{\mathrm{SCE}}{\mathrm{SCT}}.
+$$
+
+En este caso, es común denotar
+
+$$
+\rho \;=\; 1 \;-\; \Bigl(\frac{M}{M-1}\Bigr)\frac{\mathrm{SCE}}{\mathrm{SCT}},
+$$
+
+y llamarle **correlación intraclase**. Una razón de su popularidad es
+que $\rho$ coincide con el **coeficiente de correlación de Pearson**
+calculado sobre todos los pares $(y_{ij},y_{ik})$ con $j\neq k$ dentro
+del mismo conglomerado, a lo largo de toda la población: hay en total
+$N\,M(M-1)$ pares distintos.
+
+#### Ejercicio 3. Evaluación Censual de Estudiantes 2019
+
+Consideremos el ECE 2019 para la DRE Amazonas y calculemos para
+ejemplificar, pues tenemos a toda la población, el coeficiente de
+determinación ajustado en la estimación de los rendimientos de Lectura.
+
+***Cálculo de la R2a:***\
+
+```{r}
+fit = aov(ece19Am$M500_M ~ factor(ece19Am$ID_IE),data=ece19Am)
+(R2a =1-(1-1/K)*summary(fit)[[1]]$'Mean Sq'[2]/var(ece19Am$M500_M,na.rm=T))
+```
+
+donde:\
+- `aov(...)` realiza un análisis de varianza ANOVA.\
+- La variable respuesta es `M500_M`.\
+- El factor de agrupación es `ID_IE`, que representa los conglomerados.\
+R está comparando las medias de `M500_M` entre los diferentes
+conglomerados.\
+
+```{r}
+K <- sum(!is.na(ece19Am$M500_M))  # número de observaciones
+MS_res <- summary(fit)[[1]]$'Mean Sq'[2]
+Var_total <- var(ece19Am$M500_M, na.rm = TRUE)
+
+R2a <- 1 - (1 - 1/K) * MS_res / Var_total
+R2a
+```
+
+$R2a \approx 0.34$ indica que $\sim 34% de$ la variabilidad total de
+`M500_M` se explica por diferencias entre conglomerados (el resto está
+dentro de los conglomerados)\
+donde:\
+
+-   `MS_res` extrae el MS Residual (error medio cuadrático dentro de los
+    conglomerados).
+-   `Var_total` corresponde a la varianza muestral total, que equivale a
+    $SCT/(K-1)$
+-   $(1 - 1/K)$ es un ajuste por los grados de libertad\
+
+***Cálculo de la Correlación Intraclase:***\
+
+```{r}
+N <- length(unique(ece19Am$ID_IE))  # número de conglomerados
+M <- K / N                          # tamaño promedio del conglomerado
+
+MS_between <- summary(fit)[[1]]$'Mean Sq'[1]
+
+rho <- (MS_between - MS_res) / (MS_between + (M - 1) * MS_res)
+rho
+```
+
+$\rho \approx 0.34$ sugiere correlación intraclase moderada: las
+unidades dentro de un mismo conglomerado son bastante similares entre sí
+
+***Cálculo del Efecto de Diseño (deff):***\
+
+```{r}
+deff <- ((N*M - 1) / (M * (N - 1))) * (1 + rho * (M - 1))
+deff
+```
+
+En este caso, un $deff \approx 6$ significa que la varianza del
+estimador es unas 6 veces más grande que la que se tendría bajo MAS. Por
+tanto, en este caso el muestreo por conglomerados es considerablemente
+menos eficiente que un MAS.
+
+#### Ejercicio 4. (Valdivieso, 2021)
+
+Dada la siguiente población:\
+
+```{r}
+Popc=data.frame(Sujeto=c(1:12),Edad = c(35,24,60,38,22,33,54,45,38,19,53,40),
+Sexo = c("M","H","H","M","H","M","M","M","H","M","M","H"),
+Ingreso = c(3333,3401,7687,3531,3134,3087,4813, 4113,5064,2017,4724,5300))
+```
+
+donde es de interés estimar el ingreso medio de estas personas sobre la
+base de una muestra sistemática de tamaño $n = 4$. Obtenga esta
+estimación y calcule el efecto de este diseño
+
+```{r}
+set.seed(12345)
+M = matrix(Popc$Ingreso,nrow=3,ncol=4)
+m = sample(3,1)
+MuestraS = data.frame(Ingreso = M[m,])
+(Media = mean(MuestraS$Ingreso))
+```
+
+\***Correlación intraclase:**\
+
+```{r}
+Popc = cbind(Popc,cluster=rep(1:3,4))
+N = dim(Popc)[1]
+n = 4
+fit = aov(Popc$Ingreso~factor(Popc$cluster),data=Popc)
+SCE = summary(fit)[[1]]$'Sum Sq'[2]
+SCT = summary(fit)[[1]]$'Sum Sq'[1] + SCE
+(rho1 = 1 - (n/(n-1))*(SCE/SCT))
+```
+
+En este caso, $\rho$ es positivo pero bajo. Hay algo de similitud
+intraclase, pero modesta: la mayor parte de la variabilidad sigue
+estando dentro de los conglomerados, no entre ellos. Por otro lado el
+$deff$:
+
+```{r}
+(deff = (N-1)*(1 + rho1*(n-1))/(N-n))
+```
+
+El efecto de diseño es igual a $deff \approx 1.7$. El componente de
+conglomeración es $1+(M−1)\rho \approx 1.284$, por la similitud
+intraclase, la varianza crece $\sim 28\%.$ La varianza bajo muestreo por
+conglomerados sería $\sim77\%$ mayor que bajo MAS del mismo tamaño: hay
+cierta pérdida de eficiencia, pero moderada. . Para poblaciones grandes
+(o fracciones de muestreo pequeñas), este deff se acercaría al
+$\sim 1.28$ del primer componente.
+
+## 5. Muestreo con probabilidades desiguales: Estimadores Horvitz-Thompson y Hájek
+
+Hasta ahora se asumía que las probabilidades de selección en la primera
+etapa, en un muestreo por conglomerados sin reemplazo, eran iguales para
+todas las unidades primarias (UPM).\
+En ese caso, la probabilidad era:
+
+$$\pi_i = P(\delta_i = 1) = \frac{n}{N},$$
+
+donde $N$ es el número de UPM en la población y $n$ el número de UPM
+seleccionadas.
+
+### Probabilidades Proporcionales al Tamaño (PPT)
+
+En la práctica, la suposición de probabilidades iguales no siempre es
+adecuada.\
+Un ejemplo típico es el **muestreo con probabilidades proporcionales al
+tamaño (PPT)**, donde los conglomerados más grandes tienen mayor
+probabilidad de ser seleccionados:
+
+$$\pi_i \propto M_i,$$
+
+con $M_i$ el tamaño del conglomerado $i$.
+
+### Estimador de Horvitz–Thompson (1952)
+
+Para obtener estimaciones insesgadas bajo probabilidades desiguales, se
+utiliza el **estimador de Horvitz–Thompson (HT)**.
+
+Si $\hat{Y}_i$ es un estimador insesgado del total de la $i$-ésima UPM,
+el estimador del total poblacional es:
+
+$$\hat{Y}_{HT} = \sum_{i=1}^N \frac{\hat{Y}_i}{\pi_i} \, \delta_i,$$
+
+donde $\delta_i = 1$ si la UPM $i$ es seleccionada y $0$ en caso
+contrario.
+
+#### Ejercicio 5:
+
+Supongamos que queremos estimar el número total de hogares en una ciudad
+y elegimos distritos con distinta probabilidad:
+
+-   Distrito A tiene probabilidad de inclusión $\pi_A = 0.5$\
+-   Distrito B tiene probabilidad de inclusión $\pi_B = 0.25$
+
+Si observamos en la muestra que:
+
+-   $\hat{Y}_A = 100$\
+-   $\hat{Y}_B = 200$
+
+El estimador de Horvitz–Thompson es:
+
+$$
+\hat{Y}_{HT} = \frac{\hat{Y}_A}{\pi_A} + \frac{\hat{Y}_B}{\pi_B}
+$$ En este caso estamos incluyendo ambas observaciones en la muestra,
+por tanto $\delta_i=1$
+
+```{r}
+# Datos
+Y_A <- 100
+Y_B <- 200
+pi_A <- 0.5
+pi_B <- 0.25
+
+# Estimador Horvitz–Thompson del total
+Y_HT <- (Y_A / pi_A) + (Y_B / pi_B)
+
+print(paste("El estimador HT del total poblacional es:", Y_HT))
+```
+
+### Insesgadez
+
+El estimador HT es insesgado, ya que:
+
+$$
+E(\hat{Y}_{HT}) = \sum_{i=1}^N E\!\left(\frac{\hat{Y}_i}{\pi_i}\right) E(\delta_i) 
+= \sum_{i=1}^N \frac{Y_i}{\pi_i} \pi_i 
+= \sum_{i=1}^N Y_i = Y.
+$$ \#### Ejercicio 6. Tenemos una población pequeña de 5 personas cuyos
+ingresos vienen dados por $Y = \{1100, 2000, 3000, 3500, 1500\}$.
+Queremos hallar el total poblacional, en este caso, el total de ingresos
+de la población. Tenemos probabilidades de inclusión desiguales dadas
+por $\Pi = \{0.25, 0.25, 0.5, 0.5, 0.25 \}$.\
+
+```{r}
+set.seed(2025)
+
+# Población
+Y <- c(1100, 2000, 3000, 3500, 1500)  # Ingresos verdaderos
+pi <- c(0.25, 0.25, 0.5, 0.5, 0.25) # Probabilidades de inclusión desiguales
+N <- length(Y)
+
+# Número de simulaciones
+R <- 10000
+ht_estimates <- numeric(R)
+
+for (r in 1:R) {
+  # Selección de muestra (con probabilidades pi)
+  delta <- rbinom(N, 1, pi) # indicador de inclusión
+  ht_estimates[r] <- sum((Y/pi) * delta)
+}
+
+# Valor esperado del estimador
+mean(ht_estimates)
+# Valor real del total poblacional (total de ingresos de la población)
+sum(Y)
+```
+
+Se observa que el promedio del estimador HT es muy cercano al total
+poblacional verdadero, por tanto, es insesgado.
+
+### Generalización
+
+-   El estimador HT **no se restringe al muestreo bietápico**.\
+-   Se puede usar en **diseños multietápicos**, siempre que para cada
+    UPM se pueda estimar insesgadamente su total.
+
+### Probabilidades de Inclusión de Segundo Orden
+
+Para el análisis de varianza del estimador HT, se introducen las
+**probabilidades conjuntas de inclusión**:
+
+$$\pi_{ij} = P(\delta_i = 1, \delta_j = 1).$$ Esta es la probabilidad de
+que dos unidades específicas $i$ y $j$ sean incluidas simultáneamente en
+la muestra. Es importante porque la varianza del estimador HT depende de
+cómo se seleccionan las unidades conjuntamente, no solo individualmente.
+En un muestreo aleatorio simple sin reemplazo (MASs) la probabilidad
+conjunta de inclusión se puede hallar por:
+
+$$\pi_{ij} = \frac{n}{N} \cdot \frac{n-1}{N-1}.$$ donde:\
+$N : \text{Total poblacional}$\
+$n : \text{Tamaño de muestra}$
+
+#### Ejercicio 7.
+
+```{r}
+# Parámetros poblacionales
+N <- 1000 # Tamaño de población
+n <- 50   # Tamaño de muestra
+
+# Probabilidades de inclusión en MASs
+pi_i  <- n / N
+pi_ij <- (n / N) * ((n - 1) / (N - 1))
+
+pi_i; pi_ij
+```
+
+```{r}
+set.seed(2025)
+R <- 5000 # Número de réplicas
+i <- 10 # Índice de una unidad fija
+j <- 20 # Índice de otra unidad fija (j != i)
+
+inc_i  <- logical(R)
+inc_j  <- logical(R)
+inc_ij <- logical(R)
+
+for (r in 1:R) {
+  S <- sample.int(N, n, replace = FALSE)
+  inc_i[r]  <- i %in% S
+  inc_j[r]  <- j %in% S
+  inc_ij[r] <- inc_i[r] & inc_j[r]
+}
+
+# Estimaciones empíricas
+pi_i_hat  <- mean(inc_i)
+pi_j_hat  <- mean(inc_j)
+pi_ij_hat <- mean(inc_ij)
+
+list(
+  teorico = list(pi_i = pi_i, pi_ij = pi_ij),
+  empirico = list(pi_i_hat = pi_i_hat, pi_j_hat = pi_j_hat, pi_ij_hat = pi_ij_hat)
+)
+```
+
+#### Ejercicio 8.
+
+Un grupo comercial posee **6 supermercados en una ciudad**, los cuales
+ocupan terrenos con tamaños de entre 100 y 1000 metros cuadrados.
+
+Se desea estimar la **cantidad total de ventas mensual** para el grupo
+en la ciudad, para lo cual se seleccionarán al azar y sin
+reemplazamiento tres de estos supermercados.
+
+Si, para fines didácticos, dispusiéramos de la siguiente información:
+
+| Supermercado | Tamaño (m²) | Ventas totales (miles de USD) |
+|--------------|-------------|-------------------------------|
+| A            | 300         | 24                            |
+| B            | 200         | 20                            |
+| C            | 100         | 11                            |
+| D            | 1000        | 245                           |
+| E            | 150         | 18                            |
+| F            | 500         | 90                            |
+
+Se pide obtener, para un **muestreo secuencial PPT (probabilidad
+proporcional al tamaño)**, una estimación del total buscado
+
+```{r}
+# A partir de la siguiente función que permite calcular las probabilidades de inclusión de primer y segundo orden
+library(combinat)
+pisppt <-function(X,n){
+N = length(X)
+XT = sum(X)
+m = apply(combn(X,n),2,permn)
+m = matrix(unlist(m),ncol=n,byrow=TRUE)
+nm = dim(m)[1] # Numero de permutaciones de N en n
+p<-pi1<-0
+for (j in 1:nm){
+p[j] = prod(m[j,])/(XT*prod(XT-cumsum(m[j,1:n-1])))}
+pi2=matrix(0,N,N)
+for (i in 1:(N-1)){
+aux1 = (m==X[i])
+index = which(apply(1*aux1,1,sum)==1)
+pi1[i] = sum(p[index])
+for (j in (i+1):N){
+aux2 = (m==X[j])
+aux2 = 1*aux2[index,]
+pi2[i,j] = sum(p[index[which(apply(aux2,1,sum)==1)]])}}
+pi1[N] = n-sum(pi1)
+pi2 = pi2+t(pi2)
+diag(pi2) = pi1
+pi2}
+```
+
+```{r}
+X <- c(
+  A = 300,
+  B = 200,
+  C = 100,
+  D = 1000,
+  E = 150,
+  F = 500
+) # Medida de tamaño (m2) por supermercado: A–F
+n <- 3 # Tamaño de muestra
+
+# Probabilidades de inclusión de 1er y 2do orden (diag = pi_i, off-diag = pi_ij)
+p <- pisppt(X, n)
+
+(p = round(pisppt(X,3), 4))
+```
+
+Vemos, por ejemplo, que la probabilidad de que se seleccione al
+supermercado D es bastante alta (0.899); mientras que la probabilidad de
+que este supermercado sea seleccionado junto con el supermercado A, es
+de 0.4507.
+
+```{r}
+# Probabilidades de inclusión de primer orden (por unidad)
+pi_1 <- diag(p)
+pi_1
+```
+
+Las probabilidades de inclusión de primer orden se encuentran en la
+diagonal
+
+```{r}
+# Probabilidades conjuntas de inclusión de segundo orden (pares i!=j)
+pi_2 <- p
+diag(pi_2) <- NA
+pi_2
+```
+
+El resto de combinaciones son las probabilidades de inclusión de segundo
+orden.\
+Supongamos que, por aleatoriedad, se escogen los supermercados F, E y D.
+Entonces, la estimación pedida será $$
+\hat{\tau}_{HT} = \frac{90}{0.71599}+\frac{18}{0.2893}+\frac{245}{0.8991}=460.4825
+$$ lo cual es bastante cercano al verdadero total de ventas a estimar
+para la cadena que es de 408 000 dólares. Calculamos la estimación en R.
+
+```{r}
+library(combinat)
+HTestimator <- function(y_sample, pi_sample) {
+  sum(y_sample / pi_sample)
+}
+y = c(24,20,11,245,18,90)
+HTestimator(y[4:6],diag(p)[4:6])
+```
+
+```{r}
+# Datos del ejercicio
+X <- c(A=300, B=200, C=100, D=1000, E=150, F=500)
+y <- c(A= 24, B= 20, C= 11,  D=245,  E=18,  F=90)
+n <- 3
+
+# Probabilidades
+p <- pisppt(X, n)
+
+dimnames(p) <- list(names(X), names(X))
+
+# Vector de primer orden alineado y nombrado
+pi1 <- diag(p); names(pi1) <- names(X)
+
+# Elegimos de muestra a los supermercados D, E y F
+S <- c("D","E","F")
+
+# Tenemos entonces
+pi2S <- p[S, S, drop = FALSE] # submatriz de probabilidades de inclusión de segundo orden
+yS   <- y[S] # Vector de valores observados
+pi1S <- pi1[S] # Vector de probabilidades de inclusión de primer orden
+
+
+varHT_syg <- function(y_sample, pi1_sample, pi2_sample) {
+  n <- length(y_sample)
+  if (n < 2) return(0)
+  var_est <- 0
+  for (i in 1:(n-1)) for (j in (i+1):n) {
+    pij <- pi2_sample[i, j]
+    if (!is.na(pij) && pij > 0) {
+      term <- ((pij - pi1_sample[i]*pi1_sample[j]) / pij) *
+              ( (y_sample[i]/pi1_sample[i] - y_sample[j]/pi1_sample[j])^2 )
+      var_est <- var_est + term
+    }
+  }
+  max(-0.5 * var_est, 0)
+}
+(sqrt(varHT_syg(yS, pi1S, pi2S)))
+```
+
+### Estimador de Hájek (1971)
+
+El HJ es una versión normalizada del HT. La idea es usar la razón entre
+el estimador HT del total de la variable de interés y el estimador HT
+del total del conteo poblacional
+
+$$
+\hat{\bar{Y}}_{HJ} \;=\; 
+\frac{\sum_{i \in S} \dfrac{y_i}{\pi_i}}
+     {\sum_{i \in S} \dfrac{1}{\pi_i}} =  
+\frac{\hat{Y}_{HT}}{\hat{N}_{HT}},
+\qquad
+\text{donde} \quad
+\hat{N}_{HT} = \sum_{i \in S} \frac{1}{\pi_i}
+$$ 
+#### Ejercicio 9.
+
+En el ejemplo anterior
+
+```{r}
+# Datos del ejercicio
+X <- c(A=300, B=200, C=100, D=1000, E=150, F=500)
+y <- c(A= 24, B= 20, C= 11,  D=245,  E=18,  F=90)
+n <- 3
+
+# Probabilidades
+p <- pisppt(X, n)
+
+# Elegimos de muestra a los supermercados D, E y F
+S <- c("D","E","F")
+
+# Estimador HT del total
+Y_HT <- sum(y[S] / pi[S])
+
+# Estimador HT de la media
+N <- length(y)
+mean_HT <- Y_HT / N
+
+# Estimador Hájek de la media
+mean_HJ <- sum(y[S] / pi[S]) / sum(1 / pi[S])
+
+list(Y_HT_total = Y_HT, mean_HT = mean_HT, mean_HJ = mean_HJ)
+```
+
+La media de Hájek es 77.18, que normaliza el HT usando el total estimado
+de unidades (N=6). No es exactamente insesgada, pero suele tener menor
+varianza y ser más estable en muestras pequeña.

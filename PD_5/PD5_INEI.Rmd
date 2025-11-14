@@ -1,0 +1,1233 @@
+---
+title: "PD5 - Métodos de Estimación"
+author: 
+  - "Profesor: Angelo Cozzubo"
+  - "Jefe de Práctica: Esteban Cabrera"
+date: "2025-09-23"
+output:
+  pdf_document: default
+  html_document: default
+editor_options: 
+  markdown: 
+    wrap: 72
+  chunk_output_type: inline
+header-includes:
+  - \usepackage{newunicodechar}
+  - \newunicodechar{−}{-} % mapear U+2212 a guion ASCII
+---
+
+## Librerías
+
+```{r, message=FALSE, warning=FALSE, echo=TRUE}
+if (!requireNamespace("pacman", quietly = TRUE)) {
+  install.packages("pacman")
+}
+
+pacman::p_load(here, combinat, arrow, ggplot2, survey, sampling, dplyr, SDAResources, haven, pdflatex,
+               dplyr, stringr, geoarrow, sf)
+```
+
+```{r}
+# Limpiar el ambiente
+rm(list=ls())
+```
+
+## 1. Muestreo por conglomerados
+
+El muestreo por conglomerados es un diseño de muestreo probabilístico en
+el que la unidad primaria de selección no son los individuos, sino
+grupos naturales de ellos llamados conglomerados (por ejemplo: manzanas,
+escuelas, distritos, comunidades). En lugar de seleccionar elementos
+dispersos en toda la población (como en el MAS), se eligen conglomerados
+completos o una muestra de unidades dentro de los conglomerados
+seleccionados. Los conglomerados deben cubrir toda la población y ser
+mutuamente excluyentes.\
+
+Entre las razones para optar por un muestreo de este tipo, esta que es
+difícil, costoso o inviable construir una lista de unidades de
+observación para el marco muestral o que la población podría estar muy
+dispersa geográficamente o aparecer en cúmulos naturales como familias,
+cárceles, hospitales o escuelas.\
+
+Si bien, al contrario de un muestreo estratificado, un muestreo por
+conglomerados tiende a disminuir la precisión de las estimaciones, el
+muestreo por conglomerados es el diseño más utilizado en encuestas sobre
+grandes poblaciones dada su economía y sencillez en el trabajo de
+campo.\
+
+#### Ejercicio 1. MAS vs MAC en apipop
+
+El estado de California exige anualmente una evaluación de sus escuelas
+públicas, por lo que el Departamento de Educación evalúa el índice api
+(de academic performance index), que mide cuán bien va una escuela. El
+archivo api contiene este índice e información demográfica de todas las
+6194 escuelas públicas de California con al menos 100 alumnos por
+escuela. Cada fila corresponde a una escuela.\
+
+Realicemos la estimación de la variable de interés enroll (número de
+alumnos matriculados) primero con un MAS y luego usando la variable
+dname (nombre del distrito) como conglomerado.
+
+```{r}
+data(api)
+set.seed(2025)
+N <- nrow(apipop)
+n <- 100
+
+# 1. Estimamos enroll con MAS
+
+# Selección de muestra aleatoria simple
+
+index1 <- sample(N, n, replace = FALSE)
+sample1 <- apipop[index1, ]
+
+# Añadimos información de FPC
+sample1$fpc <- rep(N, n)
+
+# Definimos diseño MAS
+
+diseMASs <- svydesign(ids = ~1, fpc = ~fpc, data = sample1)
+diseMASs
+
+# Estimamos bajo MAS
+svytotal(~enroll, diseMASs, na.rm=TRUE)
+```
+
+Ahora lo hacemos con muestreo por conglomerados
+
+```{r}
+# 2. Estimamos enroll con MAC
+
+# Calculamos el número de conglomerados (condados)
+cat("En la base apipop hay", length(unique(apipop$cname)), "conglomerados (condados).\n")
+
+# Seleccionamos aleatoriamente 6 condados realizando un MAS sobre los conglomerados
+cat("Vamos a seleccionar solo 6 condados y realizamos un censo en cada uno")
+set.seed(2025)
+clus <- unique(apipop$cname)
+m <- 6
+clus_sample <- sample(clus, m, replace = FALSE)
+
+# Tomamos todas las escuelas de esos condados seleccionados
+samp_cluster <- subset(apipop, cname %in% clus_sample)
+
+# Añadimos la variable de fpc, que sería el número total de conglomerados
+Nclus <- length(clus)
+samp_cluster$fpc1 <- rep(Nclus, nrow(samp_cluster))
+```
+
+```{r}
+# Diseño por conglomerados
+diseClus <- svydesign(
+ids = ~cname, # conglomerado
+fpc = ~fpc1,  # corrección por población finita a nivel de conglomerado
+data = samp_cluster
+)
+diseClus
+
+# Estimamos bajo MAC
+svytotal(~enroll, diseClus, na.rm=TRUE)
+```
+
+Procedemos a comparar las varianzas y calcular el efecto de diseño.
+
+```{r}
+# 3. Comparamos varianzas y efecto del diseño
+
+est_mas <- svytotal(~enroll, diseMASs, na.rm=TRUE)
+est_clu <- svytotal(~enroll, diseClus, na.rm=TRUE)
+
+# Varianza
+vcov(est_mas)
+vcov(est_clu)
+
+# Desviación estándar
+sqrt(vcov(est_mas))
+sqrt(vcov(est_clu))
+```
+
+```{r}
+# 4. Calculamos el efecto del diseño (DEFF)
+se_mas <- as.numeric(SE(est_mas))
+se_clu <- as.numeric(SE(est_clu))
+
+deff <- (se_clu^2) / (se_mas^2)
+
+# Comparamos resultados
+cat("----- Total (enroll) -----\n")
+cat("MAS: total =", coef(est_mas), " SE =", se_mas, "\n")
+cat("MAC: total =", coef(est_clu), " SE =", se_clu, "\n")
+cat("DEFF (total) =", round(deff, 4), "\n\n")
+```
+
+En este caso, el El diseño por conglomerados tiene una varianza unas 58
+veces mayor que un MAS del mismo tamaño. El MAS es 58 más eficiente que
+el MAC para este ejemplo
+
+Ahora a partir del deff podemos calcular el tamaño de muestra efectivo.
+
+```{r}
+# 5. Calculamos el tamaño de muestra efectivo.
+# Tamaño nominal de las muestras (n unidades observadas en cada diseño)
+n_mas <- nrow(diseMASs$variables) 
+n_clu <- nrow(diseClus$variables)
+n_mas
+n_clu
+```
+
+```{r}
+# Tamaño de muestra efectivo según DEFF
+n_clusters_sampled <- 4
+
+# Cuántas unidades "independientes" aporta la muestra por clusters
+n_eff_from_clu <- n_clu / deff
+n_eff_from_clu
+
+# Si quisieras igualar la varianza del MAS con clustering, cuántas unidades harían falta
+n_clu_needed <- deff * n_mas
+n_clu_needed
+
+# Tamaño medio por cluster en la muestra
+m_bar <- n_clu / n_clusters_sampled
+m_bar
+# A cuántos clusters equivalen
+clusters_needed <- n_clu_needed / m_bar
+clusters_needed
+```
+
+```{r}
+cat("n_mas =", n_mas, "\n")
+cat("n_clu (observado) =", n_clu, "\n")
+cat("DEFF =", deff, "\n\n")
+
+cat("Tamaño efectivo de la muestra por conglomerados (n_clu/DEFF) =", round(n_eff_from_clu,2), "\n")
+cat("Unidades clustering necesarias para igualar MAS de", n_mas, ":", round(n_clu_needed,0), "\n")
+cat("Tamaño medio de cluster (m_bar) =", round(m_bar,2), "\n")
+cat("Clusters necesarios (aprox) =", round(clusters_needed,1), "\n")
+```
+
+Se necesitarían encuestar a 26 clúster (casi la mitad de los
+conglomerados) para alcanzar la misma precisión que un MAS.\
+
+Esto ilustra una propiedad importante del muestreo por conglomerados: su
+eficiencia depende fuertemente del número de conglomerados
+seleccionados, no del número total de unidades observadas dentro de
+ellos.\
+
+Aumentar el tamaño del conglomerado **(tomar más observaciones dentro de
+pocos clusters)** no mejora sustancialmente la precisión cuando existe
+correlación intraclase alta. En cambio, incrementar el número de
+conglomerados muestreados sí reduce la varianza del estimador.
+
+#### Ejercicio 2. MAC en dos etapas
+
+```{r}
+# 2. Estimamos enroll con MAC
+
+# Calculamos el número de conglomerados (condados)
+cat("En la base apipop hay", length(unique(apipop$cname)), "conglomerados (condados).\n")
+
+# Seleccionamos aleatoriamente 4 condados realizando un MAS sobre los conglomerados
+cat("Vamos a seleccionar solo 6 condados y dentro de cada uno seleccionamos aleatoriamente 10 escuelas")
+set.seed(2025)
+clus <- unique(apipop$cname)
+m <- 6
+n_2stg <- 10
+```
+
+```{r}
+# 1era etapa: Seleccionamos aleatoriamente 6 condados de los 57
+clus_sample <- sample(clus, m, replace = FALSE)
+
+# Filtramos los condados seleccionados
+samp_cluster <- apipop %>%
+  filter(cname %in% clus_sample) %>%
+  group_by(cname) %>%
+  # 2da etapa: Seleccionamos aleatoriamente 10 de las escuelas dentro de cada condado
+  slice_sample(n = n_2stg) %>%
+  ungroup()
+
+# Añadimos el fpc de la primera etapa: número total de condados
+Nclus <- length(clus)
+samp_cluster$fpc1 <- rep(Nclus, nrow(samp_cluster))
+
+# Añadimos el fpc de la segunda etapa: número total de escuelas por condado
+fpc2_df <- apipop %>%
+  group_by(cname) %>%
+  summarise(fpc2 = n())
+
+samp_cluster <- left_join(samp_cluster, fpc2_df, by = "cname")
+```
+
+```{r}
+diseClus2 <- svydesign(
+  ids = ~cname + sname, 
+  # 1er nivel: condado (cname), 2do nivel: escuela (sname)
+  fpc = ~fpc1 + fpc2,
+  data = samp_cluster
+)
+diseClus2
+
+# Estimación bajo MAC en 2 etapas
+svytotal(~enroll, diseClus2, na.rm = TRUE)
+```
+
+```{r}
+# 3. Comparamos la desviación estándar con el MAS y calculamos el DEFF
+est_clu2 <- svytotal(~enroll, diseClus2, na.rm = TRUE)
+se_clu2 <- as.numeric(SE(est_clu2))
+
+deff_2 <- (se_clu2^2) / (se_mas^2)
+
+# Comparamos resultados
+cat("----- Total (enroll) -----\n")
+cat("MAS: total =", coef(est_mas), " SE =", se_mas, "\n")
+cat("MAC: total =", coef(est_clu2), " SE =", se_clu2, "\n")
+cat("DEFF (total) =", round(deff_2, 4), "\n\n")
+```
+
+Realizando un MAC en 2 etapas hemos reducido considerablemente la
+varianza, al seleccionar solamente algunas unidades dentro de cada
+conglomerado, en lugar de todas. Ahora el MAS es solamente 2 veces más
+eficiente que el MAC.
+
+**PREGUNTA:** Intuitivamente, ¿por qué se reduce la varianza al
+realizarlo en dos etapas?
+
+#### Ejercicio 3. MAC vs MAS
+
+```{r, include=TRUE}
+# Cargamos el Censo de Población y Vivienda 2017 para Lima Metropolitana
+censo_2017 <- read_parquet("../datos/cpv2017_pob 1214 Lima.parquet")
+# Cargamos la base de manzanas de Lima Metropolitana
+manzanas_lima_callao <- read_parquet("../datos/manzanas_lima_callao.parquet")
+```
+
+```{r}
+# Generamos la variable de edad numérica a partir del factor 'c5_p4_1'
+censo_2017$edad <- as.numeric(gsub("[^0-9]", "", censo_2017$c5_p4_1)) 
+
+# Creamos la columna mz_id
+censo_2017$mz_id <- paste0(
+  censo_2017$ccdd,
+  censo_2017$ccpp,
+  censo_2017$ccdi,
+  censo_2017$codccpp,
+  censo_2017$zona,
+  censo_2017$manzana_id,
+  censo_2017$sufmanz
+)
+
+head(manzanas_lima_callao$mz_id)
+```
+
+```{r}
+manzanas_sf <- manzanas_lima_callao %>%
+  mutate(geometry = st_as_sfc(geometry, EWKB = TRUE)) %>%  # convierte WKB a geometría
+  st_as_sf(crs = 4326)  # asigna CRS WGS84
+```
+
+```{r}
+# Unimos la base georeferenciada con el censo
+censo_2017 <- censo_2017 %>%
+  mutate(mz_id = as.character(mz_id))
+
+manzanas_sf <- manzanas_sf %>%
+  mutate(mz_id = as.character(mz_id))
+
+# Unimos las bases
+censo_2017_geo <- left_join(manzanas_sf, censo_2017, by = "mz_id", relationship = "many-to-many")
+```
+
+Procedemos a diseñar un muestreo aleatorio simple con el Censo Nacional
+de Población y Vivienda filtrado para 2017. Estimaremos la edad promedio
+de la población.
+
+```{r}
+set.seed(2025)
+N <- nrow(censo_2017_geo)
+n <- 100
+
+# 1. Estimamos edad con MAS
+
+# Selección de muestra aleatoria simple
+
+index1 <- sample(N, n, replace = FALSE)
+sample1 <- censo_2017_geo[index1, ]
+
+# Añadimos información de FPC
+sample1$fpc <- rep(N, n)
+
+# Definimos diseño MAS
+
+diseMASs <- svydesign(ids = ~1, fpc = ~fpc, data = sample1)
+diseMASs
+
+# Estimamos bajo MAS
+svymean(~edad, diseMASs, na.rm=TRUE)
+```
+
+```{r}
+# Exportamos nuestro MAS a un objeto geoespacial
+sampleMAS <- sample1[, c("edad", "mz_id", "geometry")]
+# Exportar a gpkg
+st_write(sampleMAS, "../datos/sampleMAS.gpkg", delete_dsn = TRUE)
+```
+
+Ahora procedemos a diseñar un muestreo por conglomerados con el Censo
+Nacional de Población y Vivienda filtrado para 2017. Estimaremos la edad
+promedio de la población.
+
+```{r}
+# 2. Estimamos edad con MAC
+
+# Calculamos el número de conglomerados (manzanas)
+cat("En la base apipop hay", length(unique(censo_2017_geo$mz_id)), "conglomerados (condados).\n")
+
+# Seleccionamos aleatoriamente 10 manzanas realizando un MAS sobre los conglomerados
+cat("Vamos a seleccionar solo 10 manzanas y realizamos un censo en cada una")
+set.seed(2025)
+clus <- unique(censo_2017_geo$mz_id)
+m <- 10
+clus_sample <- sample(clus, m, replace = FALSE)
+
+# Tomamos todas las personas en las manzanas seleccionadas
+samp_cluster <- subset(censo_2017_geo, mz_id %in% clus_sample)
+
+# Añadimos la variable de fpc, que sería el número total de conglomerados
+Nclus <- length(clus)
+samp_cluster$fpc1 <- rep(Nclus, nrow(samp_cluster))
+
+# Diseño por conglomerados
+diseClus <- svydesign(
+ids = ~mz_id, # conglomerado
+fpc = ~fpc1,  # corrección por población finita a nivel de conglomerado
+data = samp_cluster
+)
+diseClus
+
+# Estimamos bajo MAC
+svymean(~edad, diseClus, na.rm=TRUE)
+```
+
+```{r}
+# Exportamos nuestro MAC a un objeto geoespacial
+sampleMAC <- samp_cluster[, c("edad", "mz_id", "geometry")]
+# Exportar a gpkg
+st_write(sampleMAC, "../datos/sampleMAC.gpkg", delete_dsn = TRUE)
+```
+
+**PREGUNTA:** ¿Por qué el error estándar es menor en el muestreo por
+conglomerados para este ejemplo?
+
+```{r}
+aggregate(edad ~ mz_id, data = samp_cluster, mean)
+```
+
+## 2. Introducción al muestreo complejo
+
+La gran mayoría de encuestas por muestreo sobre poblaciones grandes
+involucran varias de las ideas analizadas: una encuesta puede estar
+segmentada en dominios, estratificada con varias etapas de formación de
+conglomerados, las probabilidades de selección pueden no ser iguales y
+es factible utilizar un muestreo sistemático en cualquiera de las
+etapas.\
+Generalmente, la estratificación forma la clasificación más gruesa; los
+estratos pudieran ser áreas del país o tipos de hábitat. Se extraen de
+los estratos muestras de conglomerados (a veces con varias etapas) y
+puede haber una post-estratificación o interés a posteriori sobre
+algunos dominios.  Todo esto hace que las fórmulas para los errores de
+estimación en este tipo de diseños sean prácticamente inmanejables. Para
+ello vamos a hacer una introducción a la obtención de estimadores y de
+sus varianzas en estos tipos de diseños.\
+
+## 3. Pesos de muestreo
+
+El peso base de muestreo para una unidad de observación se define como
+el inverso de su probabilidad de selección. En un muestreo complejo,
+estos pesos requieren con frecuencia algunos ajustes adicionales por
+motivos, tales como la elegibilidad desconocida, la no respuesta y el
+uso de data auxiliar tendiente a reducir la varianza o corregir
+deficiencias en el marco muestral. Los pesos contienen prácticamente
+toda la información necesaria para construir un estimador puntual.  Sea
+de nuestro interés estimar un **total poblacional** $T$ de una variable
+estadística $y$ en una población de tamaño $N$. 
+
+Entonces, el **estimador puntual** de $T$ tendrá la forma:\
+
+$$
+\hat{T} = \sum_{k=1}^N w_k^0 \, y_k \, \delta_k,
+$$
+
+donde la suma va sobre todas las unidades de la población y las
+múltiples etapas de selección;\
+- $\delta_k$ es una v.a. indicadora de si la unidad $k$ es seleccionada
+o no en la muestra,\
+- $w_k^0$ son los **pesos base** asociados a la selección de la unidad
+correspondiente a la medición $y_k$.
+
+Este estimador puede escribirse alternativamente como:\
+
+$$
+\hat{T} = \sum_{i \in S} w_i^0 \, Y_i,
+$$
+
+donde la suma va sobre las unidades seleccionadas en la muestra bajo el
+diseño (que denotaremos por $S$, subconjunto de la población $P$) y
+$Y_i$ denota la v.a. correspondiente al valor que $y$ toma en la
+$i$-ésima selección.
+
+En el **MAS (Muestreo Aleatorio Simple)** se tiene que:
+
+$$
+\hat{T} = \sum_{i=1}^N w_i^0 \, y_i \, \delta_i,
+$$
+
+donde:
+
+$$
+w_i^0 = \frac{N}{n}
+$$
+
+es el inverso de la probabilidad de selección.\
+
+Puesto que la suma de los pesos de las unidades seleccionadas es $N$, el
+estimador natural de la **media poblacional** es $\mu$; es decir,
+$\bar{Y}$ puede escribirse como:
+
+$$
+\hat{\bar{Y}} \;=\; 
+\frac{\sum_{i=1}^N w_i^0 \, y_i \, \delta_i}
+     {\sum_{i=1}^N w_i^0 \, \delta_i}.
+$$ En un **Muestreo Aleatorio Estratificado (MAE)** se tiene que:
+
+$$
+\hat{T} \;=\; \sum_{h=1}^H \; \sum_{i=1}^{N_h} w_{ih}^0 \, y_{ih} \, \delta_{ih},
+$$
+
+donde
+
+$$
+w_{ih}^0 = \frac{N_h}{n_h} \;=\; \frac{1}{P(\delta_{ih}=1)}.
+$$
+
+Recordemos que, por el hecho de que la suma de los pesos de las unidades
+seleccionadas sea $N$, cada unidad en la muestra “representa” cierta
+cantidad de unidades de la población, de modo que toda la muestra
+“representa” la población. 
+
+La **estimación de la media** para el **muestreo estratificado** es:
+
+$$
+\hat{\bar{Y}} \;=\;
+\frac{\sum_{h=1}^H \sum_{i=1}^{N_h} w_{ih}^0 \, y_{ih} \, \delta_{ih}}
+     {\sum_{h=1}^H \sum_{i=1}^{N_h} w_{ih}^0 \, \delta_{ih}}.
+$$
+
+En un **muestreo por conglomerados bietápico** se tiene que:
+
+$$
+\hat{T} \;=\; \sum_{i=1}^N \; \sum_{j=1}^{M_i} w_{ij}^0 \, y_{ij} \, \delta_{ij},
+$$
+
+donde
+
+$$
+w_{ij}^0 = \frac{N M_i}{n n_i},
+$$
+
+y la **estimación de la media poblacional** es:
+
+$$
+\hat{\bar{Y}} \;=\; 
+\frac{\sum_{i=1}^N \; \sum_{j=1}^{M_i} w_{ij}^0 \, y_{ij} \, \delta_{ij}}
+     {\sum_{i=1}^N \; \sum_{j=1}^{M_i} w_{ij}^0 \, \delta_{ij}}.
+$$
+
+#### Ejercicio 4. Muestreo complejo con el Censo de Población y Vivienda 2017
+
+```{r}
+# Cargamos el Censo de Población 2017 para Lima Metropolitana
+censo_2017$edad <- as.numeric(gsub("[^0-9]", "", censo_2017$c5_p4_1)) 
+head(censo_2017)
+censo_2017$trabajo <- ifelse(censo_2017$c5_p16 == "si, trabajó por algún pago", 1, ifelse(censo_2017$c5_p16 == "no, trabajó por algún pago", 0, NA))
+```
+
+Estratificamos según la edad y usamos como conglomerados las manzanas
+
+```{r}
+set.seed(2025)
+
+# Total de conglomerados
+N_total_cong <- length(unique(censo_2017$mz_id))
+print(paste0("Total de conglomerados: ", N_total_cong))
+
+# Primero seleccionamos por el estrato, en este caso género
+muestra_compleja <- censo_2017 %>%
+  group_by(c5_p2) %>%
+  group_modify(~ {
+    clus <- unique(.x$mz_id)
+    # Luego seleccionamos 15 conglomerados por género
+    m <- 15 
+    clus_sel <- sample(clus, m)
+    subset(.x, mz_id %in% clus_sel)
+  }) %>%
+  ungroup()
+
+# Añadimos FPC
+muestra_compleja <- muestra_compleja %>%
+  mutate(fpc_cong = N_total_cong)
+head(muestra_compleja)
+
+```
+
+Definimos el diseño complejo con `svydesign`
+
+```{r}
+dise_complejo <- svydesign(
+  id = ~mz_id,        # Conglomerado
+  strata = ~c5_p2,   # Estrato por género
+  fpc = ~fpc_cong,    # Corrección por población finita
+  data = muestra_compleja
+)
+
+dise_complejo
+```
+
+```{r}
+trabajo_total <- svymean(~trabajo, dise_complejo, na.rm = TRUE)
+trabajo_total
+```
+
+Ahora estimamos el porcentaje que trabaja por género
+
+```{r}
+trabajo_genero <- svyby(~trabajo, ~c5_p2, dise_complejo, svymean, na.rm = TRUE)
+trabajo_genero
+```
+
+```{r}
+parametro_real <- mean(censo_2017$trabajo, na.rm = TRUE)
+
+comparacion <- data.frame(
+  Indicador = c("Parámetro poblacional", "Estimado muestral"),
+  Valor = c(parametro_real, coef(trabajo_total)[1]),
+  row.names = NULL
+)
+comparacion
+```
+
+Encuestas oficiales del INEI como la ENAHO combinan un diseño muestral
+con estraficiación y conglomerados. En este ejemplo, la estratificación
+por género permite garantizar la representación adecuada de hombres y
+mujeres en la muestra y mejorar la precisión de las estimaciones,
+reduciendo la variabilidad dentro de cada grupo. Por otro lado, la
+conglomeración por manzana censal (mz_id) ayudaría en la práctica a la
+reducción de costos, facilitando el trabajo de campo.\
+
+Ambas técnicas juntas nos permiten tener un diseño más eficiente y
+representativo, a la vez que se reducen costos logísticos.
+
+#### Ejercicio 5. Muestreo estratificado: estimador HT y media estratificada
+
+Sea una población estratificada de tamaño total
+
+$$
+N = \sum_{h=1}^{H} N_h
+$$
+
+con $N_h$ unidades en el estrato $h$.\
+Se extrae, en cada estrato $h$, una muestra aleatoria simple sin
+reemplazo de tamaño $n_h$.
+
+Defina los pesos base $w_{hi} = N_h / n_h$ y considere el estimador de
+Horvitz–Thompson para el total poblacional
+$\hat{T}_{HT} = \sum_i w_i y_i$.
+
+1.  Simule una población estratificada y una muestra.
+
+2.  Estime el total y la media poblacional utilizando las funciones
+    `svydesign()`, `svytotal()` y `svymean()` del paquete **survey**, e
+    incluya la corrección por población finita (`fpc`). Compare las
+    estimaciones con los valores verdaderos
+
+3.  Obtenga los errores estándar e intervalos de confianza.
+
+4.  Analice cómo cambian las varianzas cuando se omite la corrección por
+    población finita.
+
+```{r}
+# 1.1 Simulamos una población estratificada
+set.seed(2025)
+
+H  <- 4
+Nh <- c(200, 250, 300, 150)   # tamaños poblacionales por estrato
+names(Nh) <- as.character(1:H)
+N  <- sum(Nh)
+
+# medias y desviaciones distintas por estrato
+mu_h <- c(10, 15, 20, 25)
+sd_h <- c(3, 4, 5, 6)
+
+# construir población
+pop <- do.call(rbind, lapply(seq_len(H), function(h) {
+  data.frame(
+    h = factor(h),
+    i = seq_len(Nh[h]),
+    y = rnorm(Nh[h], mean = mu_h[h], sd = sd_h[h])
+  )
+}))
+
+# Parámetros poblacionales
+Y_true_total <- sum(pop$y)
+Y_true_mean  <- mean(pop$y)
+
+cat("---- Población verdadera ----\n")
+cat("Total verdadero :", round(Y_true_total, 4), "\n")
+cat("Media verdadera :", round(Y_true_mean, 4), "\n\n")
+```
+
+```{r}
+# 1.2 Seleccionamos el muestreo estratificado
+nh <- pmax(floor(Nh * 0.2), 5)  # 20% por estrato
+names(nh) <- as.character(1:H)
+
+samp <- do.call(rbind, lapply(seq_len(H), function(h) {
+  idx_h <- which(pop$h == h)
+  take  <- sample(idx_h, size = nh[h], replace = FALSE)
+  pop[take, , drop = FALSE]
+}))
+```
+
+```{r}
+# 1.3 Definimos el diseño de encuesta con svydesign
+# Pesos base
+samp$w <- Nh[as.character(samp$h)] / nh[as.character(samp$h)]
+
+# Realizamos el diseño estratificado con corrección por población finita (fpc)
+mae <- svydesign(
+  id = ~1,
+  strata = ~h,
+  weights = ~w,
+  data = samp,
+  fpc = Nh[as.character(samp$h)]
+)
+mae
+```
+
+```{r}
+# 2.1 Estime el total y la media poblacional
+# Estimaciones
+est_total <- svytotal(~y, design = mae)
+est_mean  <- svymean(~y, design = mae)
+
+# 2.2 Compare las estimaciones 
+cat("---- Población verdadera ----\n")
+cat("Total verdadero :", round(Y_true_total, 4), "\n")
+cat("Media verdadera :", round(Y_true_mean, 4), "\n\n")
+
+cat("---- Estimación con svydesign ----\n")
+cat("Total (svytotal):", round(coef(est_total), 4), "\n")
+cat("Media (svymean):", round(coef(est_mean), 4), "\n\n")
+
+cat("---- Comparación ----\n")
+cat("Diferencia total:", round(coef(est_total) - Y_true_total, 4), "\n")
+cat("Diferencia media:", round(coef(est_mean)  - Y_true_mean,  4), "\n")
+
+```
+
+```{r}
+# 3. Obtenga los errores estándar e intervalos de confianza.
+conf_total <- confint(est_total)
+conf_mean  <- confint(est_mean)
+
+cat("IC 95% del total:\n"); print(conf_total)
+cat("\nIC 95% de la media:\n"); print(conf_mean)
+```
+
+```{r}
+# 4. Analice cómo cambian las varianzas cuando se omite la corrección por población finita
+mae_no_fpc <- svydesign(
+  id = ~1,
+  strata = ~h,
+  weights = ~w,
+  data = samp
+)
+
+est_mean_no_fpc <- svymean(~y, design = mae_no_fpc)
+
+cat("\n---- Comparación de varianzas ----\n")
+cat("Varianza con FPC :", vcov(est_mean), "\n")
+cat("Varianza sin FPC:", vcov(est_mean_no_fpc), "\n")
+
+```
+
+En el muestreo sin reemplazo dentro de estratos, el **estimador de
+Horvitz–Thompson** considera que las observaciones no son
+independientes, ya que las unidades se seleccionan sin reemplazo.\
+Cuando la población total $N_h$ no es mucho mayor que el tamaño muestral
+$n_h$, esta dependencia **reduce la varianza del estimador**.
+
+La **corrección por población finita (FPC)** incorpora este efecto
+mediante el factor:
+
+$$
+\left( 1 - \frac{n_h}{N_h} \right)
+$$
+
+para cada estrato $h$.\
+Así, la varianza teórica del estimador de la media estratificada es:
+
+$$
+V(\bar{y}_{st}) = 
+\sum_{h=1}^H 
+\left( \frac{N_h}{N} \right)^2 
+\left( 1 - \frac{n_h}{N_h} \right)
+\frac{S_h^2}{n_h}
+$$
+
+donde $S_h^2$ es la varianza poblacional dentro del estrato $h$.
+
+Cuando usamos `svydesign()` con el argumento `fpc = Nh[...]`, el paquete
+**survey** aplica internamente ese factor $(1 - n_h/N_h)$ al calcular
+las varianzas.\
+Esto hace que los errores estándar sean **más pequeños**, reflejando
+que, al muestrear sin reemplazo, hay *menos incertidumbre* que si se
+muestreara con reemplazo.
+
+Si se omite el argumento `fpc`, el diseño se trata **como si la muestra
+fuera con reemplazo**, y por tanto el estimador se comporta como si cada
+observación fuera independiente. En consecuencia, la varianza estimada
+aumenta.
+
+## 4. Ajuste de pesos por no respuesta
+
+Hemos asumido, implícitamente, que contamos siempre con un **marco
+muestral perfecto** y que toda unidad seleccionada en la muestra ha de
+responder al cuestionario o instrumento de recolección de información.En
+la práctica, esto raramente ocurre. La **no respuesta** origina errores
+de no muestreo, tanto por problemas de cobertura como de falta de
+respuesta. Una manera de mitigar estos errores es ajustando los **pesos
+base** (otra alternativa sería la **imputación** de datos faltantes).\
+
+Supongamos que deseamos calcular la media $\mu$ de una variable $y$ en
+una población de tamaño $N$, la cual se subdivide en dos grupos:
+
+-   **Respondientes**: $N_r$ unidades con media $\mu_r$\
+-   **No respondientes**: $N_m$ unidades con media $\mu_m$
+
+Claramente, $N = N_r + N_m$.
+
+La media poblacional puede escribirse como:
+
+$$
+\mu = \frac{N_r}{N}\mu_r + \frac{N_m}{N}\mu_m.
+$$
+
+Si solo observamos $\mu_r$, el **sesgo** al reportar $\mu_r$ como media
+poblacional es:
+
+$$
+\mu_r - \mu \;=\; \frac{N_m}{N}\,(\mu_r - \mu_m).
+$$
+
+El sesgo será mayor mientras:\
+1. La proporción de no respuesta $N_m/N$ sea más grande.\
+2. Exista una diferencia importante entre $\mu_r$ y $\mu_m$.
+
+En una muestra de tamaño $n$, con $n_m$ no respondientes, el sesgo se
+puede estimar como:
+
+$$
+\frac{n_m}{n}(\bar{Y}_r - \bar{Y}_m),
+$$
+
+donde $\bar{Y}_r$ y $\bar{Y}_m$ son las medias muestrales de $y$ para
+respondientes y no respondientes, respectivamente.
+
+### Tipos de no respuesta
+
+De acuerdo con la terminología de Little y Rubin (2002), los mecanismos
+de no respuesta pueden clasificarse según la **probabilidad de
+respuesta** $\phi_k$ de una unidad $k$:
+
+-   **MCAR (Missing Completely at Random)**:\
+    $\phi_k$ no depende de $y_k$ ni de $x_k$ (variables auxiliares).
+
+-   **MAR (Missing at Random)**:\
+    $\phi_k$ depende de variables auxiliares $x_k$, pero no de $y_k$.
+
+-   **NINR (Nonignorable Nonresponse)**:\
+    $\phi_k$ depende directamente de $y_k$, y esta dependencia no puede
+    eliminarse ajustando por $x_k$.
+
+### Ajuste de pesos
+
+Supongamos ahora que deseamos estimar, bajo un diseño complejo, un
+**total poblacional** de la variable $y$ en una población de tamaño $N$.
+
+Definimos $R_k$ como la **variable indicadora de respuesta**, que vale:\
+
+-   $R_k = 1$ si la unidad $k$ responde
+-   $R_k = 0$ si no responde.
+
+Entonces, considerando solo unidades con respuesta, un estimador del
+total es:
+
+$$
+\hat{T} = \sum_k d_k^0\, y_k\, \delta_k R_k,
+$$
+
+donde:\
+- $d_k^0$ es el **peso base de muestreo**   - $\delta_k$ es la
+indicadora de inclusión en la muestra.\
+
+### Esperanza del estimador
+
+El valor esperado es:
+
+$$
+E(\hat{T}) = E\left( \sum_k d_k^0 y_k \delta_k E(R_k \mid \delta_k) \right) 
+= \sum_k d_k^0 y_k E(\delta_k)\, \phi_k
+= \sum_k y_k \pi_k d_k^0 \phi_k,
+$$
+
+donde: - $\pi_k = P(\delta_k = 1)$ es la probabilidad de inclusión,\
+- $\phi_k = P(R_k = 1)$ es la probabilidad de respuesta.
+
+### Pesos ajustados por no respuesta
+
+El estimador será **insesgado** si se consideran **pesos ajustados**:
+
+$$
+d_k = \frac{1}{\pi_k \phi_k} \;=\; d_k^0 \cdot \frac{1}{\phi_k},
+$$
+
+donde: - $d_k^0 = 1/\pi_k$ es el peso base de muestreo,\
+- $1/\phi_k$ es el **factor de ajuste por no respuesta**.
+
+En la práctica, como $\phi_k$ no se conoce, se suele estimar a partir de
+información auxiliar y modelos de respuesta.
+
+#### Ejercicio 6. Corrección por no respuesta
+
+En este ejemplo, la **variable de interés** es el **ingreso mensual del
+hogar en soles**, denotada por $y$.
+
+La población completa está compuesta por $N = 10{,}000$ hogares. El
+ingreso de cada hogar $k$ se simula como:
+
+$$
+y_k = 1100 + 2x_k + \varepsilon_k,
+$$\
+donde:\
+- $x_k$ es una **variable auxiliar** (puntaje socioeconómico del hogar),
+disponible para **todas las unidades**, incluso si no responden.\
+- $\varepsilon_k$ es un término aleatorio con media cero.
+
+El valor esperado de $y$ depende directamente de $x$, de manera que
+**existe correlación entre la variable auxiliar y la de interés**.
+
+El parámetro de interés es la **media poblacional del ingreso mensual**:
+
+$$
+\mu = \frac{1}{N} \sum_{k=1}^N y_k.
+$$.
+
+En la muestra seleccionada ($n=1{,}000$ hogares), no todas las unidades
+responden.\
+La probabilidad de respuesta $\phi_k$ depende de la variable auxiliar
+$x_k$ (mecanismo MAR).\
+Esto imita una situación realista: hogares con ciertas características
+($x_k$) tienen mayor o menor propensión a responder.
+
+Si se ignora este fenómeno, la **estimación de la media de** $y$
+resultará **sesgada**, pues los respondientes no representan
+correctamente a los no respondientes.\
+
+```{r}
+set.seed(2025)
+
+# Tamaños
+N <- 10000
+n <- 1000
+
+# Variables de población
+x <- sample(1:5, N, replace = TRUE)
+y <- 1100 + 2*x + 50*x + rnorm(N, sd = 3)
+
+# Parámetro poblacional
+Ybar_true <- mean(y)
+
+# Muestra MASs
+s_idx <- sample.int(N, size = n, replace = FALSE)
+d0 <- rep(N/n, n)
+
+# No respuesta MAR: phi depende de x
+logit <- function(z) 1 / (1 + exp(-z))
+phi_pop <- logit(-1 - 1.2 * x)
+
+# Indicador de respuesta
+R <- rbinom(n, size = 1, prob = phi_pop[s_idx])
+
+# Base muestral
+samp <- data.frame(
+  x = x[s_idx],
+  y = y[s_idx],
+  R = R,
+  d0 = d0
+)
+
+# Tasas de respuesta
+mean_R <- mean(samp$R)
+mean_R
+```
+
+Calculamos la estimación del parámetro considerando los pesos sin el
+ajuste
+
+```{r}
+# Diseño muestral sin ajuste
+design_base <- svydesign(ids = ~1, weights = ~d0, fpc = rep(N, sum(samp$R == 1)), data = samp[samp$R == 1, ])
+design_base
+# Media estimada de y
+Ybar_design_only <- svymean(~y, design_base)
+Ybar_design_only
+```
+
+Luego, corregimos el sesgo por **no respuesta dependiente de** $x$
+utilizando el método de **ponderación por probabilidad inversa**
+(*Inverse Probability Weighting*, IPW).
+
+Primero, se ajusta un **modelo logístico** para estimar la
+**probabilidad de respuesta** de cada hogar.\
+El modelo supone que la probabilidad de que una unidad $k$ responda
+($R_k = 1$) depende de la variable auxiliar $x_k$:
+
+$$
+\Pr(R_k = 1 \mid x_k) = \phi_k = \frac{1}{1 + e^{-(\beta_0 + \beta_1 x_k)}}.
+$$ A partir del modelo ajustado, se obtienen las probabilidades
+predichas de respuesta, $\hat{\phi}_k$, y se restringen a valores entre
+0.01 y 0.99 para evitar pesos extremos:
+
+```{r}
+# Modelo logístico de respuesta
+fit <- glm(R ~ x, data = samp, family = binomial())
+samp$phat <- pmax(pmin(predict(fit, type = "response"), 0.99), 0.01)
+samp$d_adj <- samp$d0 / samp$phat
+
+# Diseño con pesos ajustados IPW
+design_IPW <- svydesign(ids = ~1, weights = ~d_adj, fpc = rep(N, sum(samp$R == 1)), data = samp[samp$R == 1, ])
+design_IPW
+Ybar_IPW <- svymean(~y, design_IPW)
+Ybar_IPW
+```
+
+Luego, se calculan los **pesos ajustados por no respuesta**:
+
+$$
+d^{*}_k = \frac{d_{0k}}{\hat{\phi}_k},
+$$
+
+donde $d_{0k}$ son los **pesos de diseño originales**, que reflejan la
+probabilidad de selección muestral. El nuevo peso $d^{*}_k$ combina la
+corrección del diseño y la de no respuesta.
+
+```{r}
+out <- data.frame(
+  Metodo = c("Parámetro poblacional", 
+             "Estimado usando pesos sin ajuste",
+             "Estimado usando IPW (d0 / phat)"),
+  Media = c(Ybar_true, Ybar_design_only, Ybar_IPW)
+)
+
+out$Error_Abs <- abs(out$Media - Ybar_true)
+out
+```
+
+Vemos que la media ingenua y la media con solo pesos de diseño suelen
+estar sesgadas bajo MAsR, porque las unidades que responden no son
+representativas respecto a $y$ cuando $\phi$ depende de $x$.
+
+La media IPW (con $d_k = d_k^0/\hat{\phi}_k$) reduce el sesgo al
+reponderar a los respondientes con baja propensión de respuesta.
+
+#### Ejercicio 7. Pesos muestrales en la ENAHO.
+
+Cargue el módulo de ENAHO de Sumaria y el de Empleo e Ingresos. Grafique
+la distribución de los pesos muestrales (factor07 y fac500a,
+respectivamente). Sume el total de los pesos muestrales para cada módulo
+¿Qué representa este valor?
+
+```{r}
+enaho_sumaria <- read.csv("../datos/Sumaria-2024.csv", check.names = FALSE)
+head(enaho_sumaria)
+```
+
+```{r}
+### Cargamos la base de empleo de la ENAHO
+enaho_empleo <- read_dta("../datos/2024Empleo e Ingresos.dta")
+head(enaho_empleo)
+```
+
+Graficamos la distribución de los pesos para el módulo de Sumaria y el
+de Empleo e Ingresos, ¿qué observan?
+
+```{r}
+# Distribución de los pesos muestrales en Sumaria
+hist(enaho_sumaria$FACTOR07,
+     main = "Distribución de los pesos muestrales para la Sumaria",
+     xlab = "Peso muestral (factor07)",
+     ylab = "Frecuencia")
+```
+
+```{r}
+# Distribución de los pesos muestrales en Empleo e Ingresos
+hist(enaho_empleo$fac500a,
+     main = "Distribución de los pesos muestrales (fac500w) - ENAHO Empleo e Ingresos",
+     xlab = "Peso muestral (fac500w)",
+     ylab = "Frecuencia")
+```
+
+```{r}
+total_sumaria <- sum(enaho_sumaria$FACTOR07, na.rm = TRUE)
+total_empleo <- sum(enaho_empleo$fac500a, na.rm = TRUE)
+
+print(paste("Suma de los pesos muestrales en Sumaria:", 
+            format(total_sumaria, big.mark = ",")))
+
+print(paste("Suma de los pesos muestrales en el módulo de Empleo:", 
+            format(total_empleo, big.mark = ",")))
+```
+
+## 5. Efectos de diseño y consideraciones prácticas para obtener tamaños de muestra
+
+Obtener **tamaños de muestra** en un **muestreo complejo** es difícil
+porque rara vez se dispone de una **fórmula explícita para la varianza**
+del estimador de interés. En tales casos, como sugirió **Kish (1965)**,
+es preferible trabajar con **efectos de diseño (design effects,
+*deff*)** estimados a partir de los datos.
+
+El **efecto de diseño** se define como el cociente entre la **varianza
+del estimador bajo el diseño complejo** y la **varianza del mismo
+estimador bajo un muestreo aleatorio simple sin reemplazo (MASs)**. Para
+la **media** poblacional:
+
+$$
+\mathrm{deff}
+\;=\;
+\frac{\operatorname{Var}_{\text{mc}}(\,\bar Y\,)}
+{\displaystyle \left(1-\frac{n}{N}\right)\frac{S^2}{n}},
+$$
+
+donde:
+
+\- $N$ es el tamaño poblacional
+
+\- $n$ es el tamaño muestral,
+
+\- $S^2$ es la **varianza poblacional** de la variable $y$,
+
+\- $\operatorname{Var}_{\text{mc}}(\bar Y)$ es la **varianza bajo el
+muestreo complejo**.
+
+En la práctica, $\mathrm{deff}$ se **desconoce** porque depende de
+cantidades poblacionales; por ello se trabaja con su **estimador**:
+
+$$
+\widehat{\mathrm{deff}}
+\;=\;
+\frac{\widehat{\operatorname{Var}}_{\text{mc}}(\,\bar Y\,)}
+{\displaystyle \left(1-\frac{n}{\widehat N}\right)\frac{\widehat S^{\,2}}{n}}.
+$$ Para obtener $\widehat{\mathrm{deff}}$ se requiere:
+
+1.  $\widehat{\operatorname{Var}}_{\text{mc}}(\bar Y)$\
+    Una estimación de la varianza **bajo el diseño complejo** (estratos,
+    conglomerados, pesos, fpc, etc.).\
+    \> Se detalla su cálculo en la siguiente sección del documento
+    (linelización de Taylor, réplicas, BRR, jackknife, bootstrap, etc.).
+
+2.  $\widehat S^{\,2}$\
+    Una estimación de la **varianza de la variable de estudio** $y$
+    **consistente con el diseño complejo** (no con MASs).\
+    Aunque, en teoría, puede formularse a partir de la distribución
+    empírica con pesos de diseño, en la práctica se obtiene con los
+    mismos métodos de varianza para diseños complejos.\
+    Para muestras pequeñas, es habitual aplicar una **corrección de
+    Bessel** ($n/(n-1)$) en la varianza muestral ponderada.
+
+> Esta es, precisamente, la metodología que implementa el paquete
+> **`survey`** de R para reportar **efectos de diseño**.
+
+#### Ejercicio 8 (Valdivieso, 2021)
+
+Considere, para la ECE 2019 de la DRE Amazonas, un diseño estratificado
+de conglomerados de una etapa, donde la variable de estratificación es
+definida por el cruce de las variables de gestión y área, y los
+conglomerados son los colegios. Se busca, primero, seleccionar una
+muestra de 20, 20, 4 y 4 colegios en, respectivamente, los estratos
+Urbano.Estatal, Rural.Estatal, Urbano.No estatal y Rural.No estatal. y,
+segundo, analizar cómo hace el paquete survey para estimar el
+rendimiento medio en Lenguaje, a partir de solo los pesos base de
+muestreo.
+
+```{r}
+library(survey)
+library(sampling)
+load("../datos/ece19.RData")
+ece19Am <- ece19[ece19$nom_dre == "Amazonas", ]
+Pop = ece19Am
+Pop$Estrato=interaction(Pop$area,Pop$gestion2) # Se crea la columna estrato como la interacción entre el área Rural-Urbana y la gestión (Estatal-No estatal)
+Pop = Pop[order(Pop$Estrato),]
+set.seed(12345)
+disl = list("stratified","cluster")
+m=mstage(Pop,stage=disl,varnames=list("Estrato","ID_IE"), # Usamos el comando mstage,el cual exige ordenar la base de datos por la variable de estratificación (en este caso la gestión Estatal-No estatal y el área Rural-Urbana)
+size=list(size1=table(Pop$Estrato),size=c(20,20,4,4)),method=list("","srswor")) # srswor: muestreo aleatorio simple sin reemplazo
+mues = getdata(Pop,m)[[2]]
+mues$w0 = 1/mues$Prob # el peso es 1 entre la probabilidad de ser elegido
+aa = by(Pop$ID_IE,Pop$Estrato,unique)
+aa = as.vector(unlist(lapply(aa,length)))
+mues$fpc = rep(aa,table(mues$Estrato))
+```
+
+Notése que a la base de datos muestral `mues` le hemos agregado, los
+pesos base de muestreo $w_0$ y el número de colegios por estrato `fpc`.
+Para estimar el rendimiento medio en Lenguaje debemos definir el diseño
+correspondiente. Ello podría hacerse en R de la siguiente manera
+
+```{r}
+(disc0=svydesign(ids=~ID_IE,strata=~Estrato,fpc= ~fpc,data=mues,nest=T))
+```
+
+```{r}
+(disc1=svydesign(ids=~ID_IE,strata=~Estrato,data= mues,weights=~w0))
+```
+
+La diferencia entre ambos es que el primero respeta estrictamente la
+forma en que se obtuvo la muestra; mientras que el segundo considera los
+mismos pesos de la primera, pero asume que cada selección de los
+colegios al interior de los estratos se hace mediante un MAS con
+reemplazamiento. Dado que los pesos no cambian, ambos nos brindan las
+mismas estimaciones (bajo el estimador de razón), pero no necesariamente
+los mismos errores estándar de estimación.\
+
+La estimación del rendimento medio en Lenguaje viene dada por
+
+```{r}
+coef(svymean(~M500_L,disc1,na.rm=T))
+```
+
+Manualmente podemos calcularla como $$
+\hat{\mu}_{M500\_L} \;=\; \sum_{y} y \, \hat{P}(y)
+$$
+
+-   $y$ son los posibles valores de la variable M500_L.\
+-   $\hat{P}(y) = \dfrac{\sum_{i: M500_L = y} w_i}{\sum_{i} w_i}$ es la
+    proporción muestral ponderada asociada a cada categoría $y$.\
+-   $w_i$ son los pesos de diseño de cada observación.
+
+```{r}
+h = by(mues$w0,mues$M500_L,sum)
+Phat = as.vector(h/sum(h))
+(meanCT = sum(as.numeric(names(h))*Phat))
+```

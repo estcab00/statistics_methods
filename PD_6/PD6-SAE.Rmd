@@ -1,0 +1,150 @@
+---
+title: "PD6 - Métodos de Estimación"
+author: 
+  - "Profesor: Angelo Cozzubo"
+  - "Jefe de Práctica: Esteban Cabrera"
+date: "2025-09-23"
+output:
+  pdf_document: default
+  html_document: default
+editor_options: 
+  markdown: 
+    wrap: 72
+  chunk_output_type: inline
+header-includes:
+  - \usepackage{newunicodechar}
+  - \newunicodechar{−}{-} % mapear U+2212 a guion ASCII
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+# Limpiar el ambiente
+rm(list=ls()) 
+```
+
+```{r, message=FALSE, warning=FALSE, echo=TRUE}
+if (!requireNamespace("pacman", quietly = TRUE)) {
+  install.packages("pacman")
+}
+
+pacman::p_load(here, combinat, arrow, ggplot2, survey, sampling, dplyr, SDAResources, haven, pdflatex,sae, dplyr, stringr, geoarrow, sf)
+```
+
+```{r}
+install.packages("sae")
+```
+
+
+## 1. AREA-LEVEL MODEL: FEY-HERRIOT MODEL
+
+
+Este es un ejemplo utilizando datos sobre los gastos de consumo de leche fresca
+
+Primera veamos la encuesta principal: encuesta que estima el gasto semanal de consumidores en leche en 43 áreas
+
+```{r}
+data("milk")
+```
+
+¿Qué queremos estimar? : El consumo semanal promedio de leche entera fresca para esas 43 áreas en los EE. UU con estimadores INDIRECTOS
+
+```{r}
+#Vemos el CV de los estimados
+milk$SD / milk$yi
+```
+
+```{r}
+#Vemos el rango del CV y vemos que los ED son bastante volátiles
+  range(milk$CV * 100)
+```
+
+Podemos obtener estimaciones más precisas, pero solo tenemos data a nivel de área--\> Area-level SAE (Fay-Herriot Model)
+
+¿Y la información adicional?: MajorArea (variable cluster que indica a que "Major Area" pertenece cada Small Area)
+
+```{r}
+?mseFH # Documentation
+mod_FH <- mseFH(formula   = milk$yi ~ as.factor(milk$MajorArea), 
+                vardir    = milk$SD^2,
+                method    = "REML",
+                MAXITER   = 100,
+                PRECISION = 10^(-4),
+                B         = 0)
+```
+
+Veamos cómo son ahora los CV de los estimadores FH
+
+```{r}
+FH_CV <- 100 * sqrt(mod_FH$mse) / mod_FH$est$eblup
+range(FH_CV)
+```
+
+Veamos el resultado del modelo para las primeras 6 small areas:
+
+```{r}
+head(data.frame(Publ_Area    = milk$SmallArea,
+                Sample_Size  = milk$ni,
+                Dir          = round(milk$yi, digits = 2), 
+                Dir_CV       = round(milk$CV * 100, digits = 2), 
+                FH_EBLUP     = round(mod_FH$est$eblup, digits = 2), 
+                FH_CV        = round(FH_CV, digits = 2)))
+```
+
+**Conclusión:** los CV de los estimadores indirectos SON MENORES
+
+
+## 2. UNIT-LEVEL MODEL: Battese-Harter-Fuller
+
+
+Este es un ejemplo utilizando datos sobre la producción de maíz y soja en Iowa
+
+¿Qué queremos estimar? El promedio de hectáreas de cultivo de maíz por condado (12 condados)
+
+Primero veamos la encuesta
+
+```{r}
+data("cornsoybean")
+cornsoybean <- cornsoybean[-33, ] # Se excluye a un outlier 
+#Datos A NIVEL UNIDAD que tiene información propia de la encuesta e información satelital para los 37 segmentos muestreados sobre la cantidad de hectáreas con maíz y soja
+```
+
+¿Y la información adicional?:
+
+```{r}
+data("cornsoybeanmeans")
+# Tenemos el número medio de píxeles de maíz (MeanCornPixPerSeg) y píxeles de soja (MeanSoyBeansPixPerSeg) por segmento y el número total de segmentos (PopnSegments) para cada uno de los 12 condados 
+```
+
+Calculemos el modelo
+
+```{r}
+set.seed(123) # Semilla para "bootstrap iterations"
+?pbmseBHF # Documentación
+mod_BHF <- pbmseBHF(formula  = CornHec ~ CornPix + SoyBeansPix,
+                    dom      = County, 
+                    meanxpop = cornsoybeanmeans[, c("CountyIndex", 
+                                                    "MeanCornPixPerSeg",
+                                                    "MeanSoyBeansPixPerSeg")], 
+                    popnsize = cornsoybeanmeans[, c("CountyIndex", 
+                                                    "PopnSegments")], 
+                    method   = "REML", 
+                    data     = cornsoybean,
+                    B        = 200)
+```
+
+```{r}
+BHF_CV <- 100 * sqrt(mod_BHF$mse$mse) / mod_BHF$est$eblup$eblup
+range(BHF_CV)
+```
+
+```{r}
+data.frame(County_name  = cornsoybeanmeans$CountyName,
+           Sample_Size  = mod_BHF$est$eblup$sampsize,
+           BHF_EBLUP    = round(mod_BHF$est$eblup$eblup, digits = 2), 
+           BHF_CV       = round(BHF_CV, digits = 2))
+```
+
+Se ha estimado el número medio de hectáreas de maíz en 12 condados del estado de Iowa, EE. UU., utilizando datos satelitales como información auxiliar
